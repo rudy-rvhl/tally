@@ -42,12 +42,12 @@ async function findBuilding(userId: string, r: ReadInvoice) {
 
 export type UploadResult = { fileName: string; ok: boolean; duplicate?: boolean; error?: string; id?: string; supplier?: string | null; invoiceNo?: string | null; invoiceDate?: string | null; totalCents?: number | null; building?: string | null; notes?: string[] };
 
-export async function uploadInvoice(userId: string, fileName: string, buf: Buffer): Promise<UploadResult> {
+export async function uploadInvoice(userId: string, fileName: string, buf: Buffer, alreadyRead?: ReadInvoice): Promise<UploadResult> {
   const sha256 = createHash("sha256").update(buf).digest("hex");
   const existing = await prisma.supplierInvoice.findUnique({ where: { userId_sha256: { userId, sha256 } }, select: { id: true, supplier: true, invoiceNo: true } });
   if (existing) return { fileName, ok: true, duplicate: true, id: existing.id, supplier: existing.supplier, invoiceNo: existing.invoiceNo };
   let r: ReadInvoice;
-  try { r = await readInvoiceFile(fileName, buf); } catch (e) { return { fileName, ok: false, error: (e as Error).message }; }
+  try { r = alreadyRead ?? await readInvoiceFile(fileName, buf); } catch (e) { return { fileName, ok: false, error: (e as Error).message }; }
   if (!r.invoiceDate || r.totalCents === null || !r.supplier) return { fileName, ok: false, error: r.notes[0] ?? "This doesn't look like an invoice: no supplier, date or total found." };
   // The same invoice uploaded again under another file name.
   if (r.invoiceNo) {

@@ -653,3 +653,18 @@ export async function deleteInvoiceAction(f: FormData) {
   await deleteInvoice(u.id, str(f, "id"));
   revalidatePath("/reports/suppliers");
 }
+
+export async function deleteSupplierStatementAction(f: FormData) {
+  const u = await requireUser();
+  const { deleteSupplierStatement } = await import("@/lib/services/supplierImport");
+  await deleteSupplierStatement(u.id, str(f, "id"));
+  revalidatePath("/reports/suppliers");
+  redirect("/reports/suppliers");
+}
+
+export async function supplierStatementNameAction(f: FormData) {
+  const u = await requireUser();
+  const { setStatementOtherName } = await import("@/lib/services/supplierImport");
+  await setStatementOtherName(u.id, str(f, "id"), str(f, "name") || null);
+  revalidatePath(`/reports/suppliers/statements/${str(f, "id")}`);
+}

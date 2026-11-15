@@ -1,13 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
 import clsx from "clsx";
-import { UploadCloud, Loader2, CheckCircle2, AlertTriangle, XCircle, HelpCircle, Printer } from "lucide-react";
-import type { checkSupplierFile } from "@/lib/services/supplier";
+import { CheckCircle2, AlertTriangle, XCircle, HelpCircle, Printer } from "lucide-react";
+import type { StatementCheck } from "@/lib/services/supplier";
 import type { PaymentStatus } from "@/lib/engine/supplier";
 import { formatMoney } from "@/lib/engine/money";
 
-type Result = Awaited<ReturnType<typeof checkSupplierFile>> & { payerAccounts?: string[] };
+type Result = StatementCheck;
 const fmtDay = (s: string | null | undefined) => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—");
 
 const STATUS: Record<PaymentStatus, { label: string; cls: string; icon: typeof CheckCircle2 }> = {
@@ -18,28 +17,8 @@ const STATUS: Record<PaymentStatus, { label: string; cls: string; icon: typeof C
   NO_STATEMENT: { label: "No bank statement for this date", cls: "bg-slate-50 text-slate-700 border-slate-200", icon: HelpCircle },
 };
 
-export function SupplierCheck({ currency }: { currency: string }) {
-  const [r, setR] = useState<Result | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [drag, setDrag] = useState(false);
-  const [name, setName] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+export function SupplierCheckView({ r, currency }: { r: Result; currency: string }) {
   const m = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatMoney(v, currency));
-
-  async function run(f: File | null | undefined, otherName = name) {
-    if (!f) return;
-    setFile(f); setBusy(true); setError(""); setR(null);
-    try {
-      const fd = new FormData(); fd.set("file", f); if (otherName.trim()) fd.set("name", otherName.trim());
-      const res = await fetch("/api/supplier/check", { method: "POST", body: fd });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
-      setR(body);
-    } catch (e) { setError((e as Error).message || "We couldn't read this statement."); }
-    setBusy(false);
-  }
 
   const st = r?.statement, c = r?.check;
   const pays = c?.payments ?? [];
@@ -53,23 +32,6 @@ export function SupplierCheck({ currency }: { currency: string }) {
 
   return (
     <div className="space-y-6">
-      <div className="card p-5 print:hidden">
-        <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); run(e.dataTransfer.files?.[0]); }}
-          onClick={() => input.current?.click()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") input.current?.click(); }}
-          className={clsx("flex cursor-pointer flex-col items-center gap-3 rounded-xl border-2 border-dashed p-8 text-center", drag ? "border-brand-500 bg-brand-50" : "border-slate-300 hover:border-brand-400")}>
-          {busy ? <Loader2 className="h-8 w-8 animate-spin text-brand-600" /> : <UploadCloud className="h-8 w-8 text-brand-600" />}
-          <div className="font-semibold">{busy ? "Checking against your bank transactions…" : "Drop a supplier's statement here"}</div>
-          <p className="max-w-xl text-sm text-slate-500">The “État de compte / Statement” a supplier sends you, as PDF (also scanned), CSV or Excel. Each payment on it is looked for in all your bank accounts. The file is read on this computer and not kept.</p>
-          <input ref={input} type="file" className="sr-only" accept=".pdf,.csv,.xlsx" data-testid="supplier-input" onChange={(e) => { run(e.target.files?.[0]); e.target.value = ""; }} />
-        </div>
-        <div className="mt-3 flex flex-wrap items-end gap-2">
-          <div className="min-w-[16rem] flex-1"><label className="label" htmlFor="sname">Name on your bank statements, if different (optional)</label>
-            <input id="sname" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. the person you e-transfer" /></div>
-          {file && <button className="btn-secondary" onClick={() => run(file)} disabled={busy}>Check again</button>}
-        </div>
-      </div>
-      {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-
       {r && st && c && (
         <>
           <div className={clsx("card border-l-4 p-5", allGood ? "border-l-emerald-500" : notFound || differ || extra.length || !c.arithmetic.ok || c.dueMatchesBalance === false ? "border-l-red-500" : "border-l-amber-400")} data-testid="supplier-summary">
@@ -96,7 +58,7 @@ export function SupplierCheck({ currency }: { currency: string }) {
                 {!c.arithmetic.ok ? `${c.arithmetic.wrong.length} line(s) don't add up` : c.dueMatchesBalance === false ? "Amount due ≠ balance" : "Adds up"}</dd></div>
             </dl>
             {r.payerAccounts?.length ? <p className="mt-3 text-xs text-slate-500">You pay {st.supplier ?? "them"} from: {r.payerAccounts.join(", ")}. Looking for “{c.nameWords.join("”, “")}” in your bank descriptions.</p>
-              : <p className="mt-3 text-xs text-slate-500">No earlier payment naming {st.supplier ?? "them"} was found, so all your accounts were searched by amount and date. If your bank shows them under another name, type it above and check again.</p>}
+              : <p className="mt-3 text-xs text-slate-500">No earlier payment naming {st.supplier ?? "them"} was found, so all your accounts were searched by amount and date. If your bank shows them under another name, enter it below.</p>}
             {st.notes.map((n) => <p key={n} className="mt-2 text-xs text-amber-700">{n}</p>)}
           </div>
 

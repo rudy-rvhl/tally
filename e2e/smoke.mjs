@@ -649,37 +649,59 @@ await page.click("[data-testid=bulk-import]");
 await page.waitForSelector("text=/Imported \\d+ transactions? from 1 statement/", { timeout: 120000 });
 await go(`${BASE}/reports/suppliers`);
 check(await page.isVisible("aside >> a:has-text('Suppliers')"), "Suppliers is under Reports in the side menu");
-// Supplier invoices: several at once, read, kept, and matched to payments.
-const invoicePdfs = ["invoice-pronto-1015.pdf", "invoice-pronto-1030.pdf"].map((f) => path.join(here, "..", "samples", "pdf", f));
-await page.setInputFiles("[data-testid=invoice-input]", invoicePdfs);
-await page.waitForSelector("[data-testid=invoice-upload-results]", { timeout: 60000 });
-check(/2 invoices added/.test(await page.locator("[data-testid=invoice-upload-results]").innerText()), "invoices: two uploaded and read");
-await page.waitForSelector("[data-testid=invoice-table] tbody tr >> nth=1");
+// Bulk: a supplier's statement, two of their invoices and a bank statement dropped together.
+const sp = (f) => path.join(here, "..", "samples", "pdf", f);
+const pile = ["supplier-statement-pronto.pdf", "invoice-pronto-1015.pdf", "invoice-pronto-1030.pdf", "scotia-business-2026-10.pdf"].map(sp);
+await page.setInputFiles("[data-testid=supplier-import-input]", pile);
+await page.waitForFunction(() => document.querySelectorAll("[data-testid=supplier-import-results] li").length === 4 && !/…$/.test(document.querySelector("[data-testid=supplier-import-results] p")?.textContent ?? ""), null, { timeout: 120000 });
+const imp = await page.locator("[data-testid=supplier-import-results]").innerText();
+check(/1 statement and 2 invoices added · 1 not added/.test(imp), `supplier import: statements and invoices sorted in one drop (${imp.split("\n")[0]})`);
+check(/scotia-business-2026-10\.pdf\s+This is a bank statement/.test(imp), "supplier import: a bank statement dropped by mistake is sent back to the bank import");
+check(/statement\s+PRONTO RENOVATION INC\. · 2026-11-11 · owes \$1,350\.00 · 1 of 3 payments in your bank · 1 not found/.test(imp), "supplier import: the statement is checked right away");
+await page.waitForSelector("[data-testid=statement-table] tbody tr");
+const stRow = page.locator("[data-testid=statement-table] tbody tr").first();
+check((await stRow.getAttribute("data-found")) === "1" && (await stRow.getAttribute("data-total")) === "3" && (await stRow.getAttribute("data-not-found")) === "1", "supplier import: the statement is kept and listed under its supplier");
+check((await page.locator("[data-testid=supplier-card]").count()) === 1, "supplier import: statement and invoices of the same supplier are filed together");
 const invRows = await page.locator("[data-testid=invoice-table] tbody tr").evaluateAll((els) => els.map((e) => [e.querySelector("td")?.textContent?.trim(), e.getAttribute("data-status"), e.textContent]));
 const paidRow = invRows.find((r) => r[0] === "1015"), laterRow = invRows.find((r) => r[0] === "1030");
 check(paidRow?.[1] === "PAID" && /Oct 14, 2026/.test(paidRow[2]) && /Wealthsimple/.test(paidRow[2]), `invoices: the one paid by e-transfer is matched to that payment (${paidRow?.[1]})`);
 check(laterRow?.[1] === "UNKNOWN" && /\$39\.14/.test(laterRow[2]) && /\$78\.08/.test(laterRow[2]), `invoices: GST and QST read; a newer one can't be called unpaid before its bank statement is imported (${laterRow?.[1]})`);
 const pdfRes = await page.request.get(BASE + (await page.locator("[data-testid=invoice-table] a[href^='/api/invoices/']").first().getAttribute("href")));
 check(pdfRes.ok() && pdfRes.headers()["content-type"] === "application/pdf" && (await pdfRes.body()).subarray(0, 4).toString() === "%PDF", "invoices: the original PDF can be opened");
-await page.setInputFiles("[data-testid=invoice-input]", invoicePdfs.slice(0, 1));
-await page.waitForFunction(() => /already uploaded/.test(document.querySelector("[data-testid=invoice-upload-results]")?.textContent ?? ""), null, { timeout: 60000 });
-check((await page.locator("[data-testid=invoice-table] tbody tr").count()) === 2, "invoices: the same invoice uploaded twice is kept once");
-await page.setInputFiles("[data-testid=supplier-input]", path.join(here, "..", "samples", "pdf", "supplier-statement-pronto.pdf"));
-await page.waitForSelector("[data-testid=supplier-verdict]", { timeout: 60000 });
+// The same pile again: nothing imported twice.
+await page.setInputFiles("[data-testid=supplier-import-input]", pile.slice(0, 3));
+await page.waitForFunction(() => document.querySelectorAll("[data-testid=supplier-import-results] li").length === 3 && !/…$/.test(document.querySelector("[data-testid=supplier-import-results] p")?.textContent ?? ""), null, { timeout: 120000 });
+check((await page.locator("[data-testid=supplier-import-results] li", { hasText: "already imported" }).count()) === 3 && (await page.locator("[data-testid=invoice-table] tbody tr").count()) === 2 && (await page.locator("[data-testid=statement-table] tbody tr").count()) === 1, "supplier import: files imported again are recognised and kept once");
+await shot("28-suppliers");
+// The statement's own page: the full check.
+await Promise.all([page.waitForURL(/\/reports\/suppliers\/statements\//), stRow.locator("a").first().click()]);
+await page.waitForSelector("[data-testid=supplier-verdict]");
 const verdict = await page.locator("[data-testid=supplier-verdict]").innerText();
-check(/1 of 3 payments/.test(verdict) && /1 not found/.test(verdict) && /1 can't be checked yet/.test(verdict), `supplier check: found, not found and not-yet-checkable payments (${verdict})`);
+check(/1 of 3 payments/.test(verdict) && /1 not found/.test(verdict) && /1 can't be checked yet/.test(verdict), `supplier statement: found, not found and not-yet-checkable payments (${verdict})`);
 const supRows = await page.locator("[data-testid=supplier-lines] tbody tr").evaluateAll((els) => els.map((e) => [e.getAttribute("data-kind"), e.getAttribute("data-status")]));
-check(JSON.stringify(supRows.filter(([k]) => k === "PAYMENT").map(([, st]) => st)) === JSON.stringify(["NO_STATEMENT", "FOUND", "NOT_FOUND"]), `supplier check: each payment line has its result (${JSON.stringify(supRows)})`);
-check(/Wealthsimple/.test(await page.locator("[data-testid=supplier-lines] tr[data-status=FOUND]").innerText()), "supplier check: the matching bank payment and its account are shown");
-check((await page.locator("[data-testid=supplier-due]").innerText()).includes("1,350.00") && /Adds up/.test(await page.locator("[data-testid=supplier-math]").innerText()), "supplier check: amount due read and their math checked");
-check(/1,350\.00/.test(await page.locator("[data-testid=supplier-open]").innerText()), "supplier check: what's still owed, by invoice");
+check(JSON.stringify(supRows.filter(([k]) => k === "PAYMENT").map(([, st]) => st)) === JSON.stringify(["NO_STATEMENT", "FOUND", "NOT_FOUND"]), `supplier statement: each payment line has its result (${JSON.stringify(supRows)})`);
+check(/Wealthsimple/.test(await page.locator("[data-testid=supplier-lines] tr[data-status=FOUND]").innerText()), "supplier statement: the matching bank payment and its account are shown");
+check((await page.locator("[data-testid=supplier-due]").innerText()).includes("1,350.00") && /Adds up/.test(await page.locator("[data-testid=supplier-math]").innerText()), "supplier statement: amount due read and their math checked");
+check(/1,350\.00/.test(await page.locator("[data-testid=supplier-open]").innerText()), "supplier statement: what's still owed, by invoice");
 const onFile = await page.locator("[data-testid=supplier-lines] tr[data-kind=INVOICE]").allInnerTexts();
 check(/Invoice on file/.test(onFile.find((t) => /1015/.test(t)) ?? "") && /Invoice on file/.test(onFile.find((t) => /1030/.test(t)) ?? "") && /No copy on file/.test(onFile.find((t) => /1001/.test(t)) ?? ""),
-  "supplier check: their invoice lines are matched to the invoices you have");
-await shot("28-supplier-check");
+  "supplier statement: their invoice lines are matched to the invoices you have");
+await shot("29-supplier-statement");
+await page.fill("#name", "Pronto Reno");
+await Promise.all([page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/reports/suppliers/statements/")), page.click("[data-testid=statement-name-form] button")]);
+await go(page.url());
+check((await page.inputValue("#name")) === "Pronto Reno" && await page.isVisible("[data-testid=supplier-verdict]"), "supplier statement: the name on your bank statements can be saved");
+// The Payee tracker points to what's on file for that payee.
+await go(`${BASE}/reports/payees?q=PRONTO&dir=out&n=12`);
+check(/1 statement and 2 invoices from PRONTO on file/.test(await page.locator("[data-testid=payee-docs]").innerText().catch(() => "")), "payee tracker: links to the payee's statements and invoices");
+// Removing an invoice and a statement.
+await go(`${BASE}/reports/suppliers`);
 await page.locator("[data-testid=invoice-table] tbody tr").filter({ hasText: "1030" }).locator("button[aria-label^='Remove']").click();
 await page.waitForFunction(() => document.querySelectorAll("[data-testid=invoice-table] tbody tr").length === 1, null, { timeout: 15000 });
-check(true, "invoices: one can be removed");
+await Promise.all([page.waitForURL(/\/reports\/suppliers\/statements\//), page.locator("[data-testid=statement-table] a").first().click()]);
+await Promise.all([page.waitForURL(/\/reports\/suppliers$/), page.click("button:has-text('Remove this statement')")]);
+await page.waitForLoadState("networkidle");
+check((await page.locator("[data-testid=statement-table]").count()) === 0 && (await page.locator("[data-testid=invoice-table] tbody tr").count()) === 1, "supplier import: an invoice and a statement can be removed");
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

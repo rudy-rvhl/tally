@@ -4,6 +4,8 @@ import { CalendarCheck, Search } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { loadPayee, payeeOptions, payeesByType, type Direction, type PayeeOverview } from "@/lib/services/payees";
 import { payeeFrequencyAction } from "@/app/actions";
+import { docsForName } from "@/lib/services/supplierImport";
+import { supplierKey } from "@/lib/services/invoices";
 import { formatDate, monthLabel } from "@/lib/engine/dates";
 import { formatMoney } from "@/lib/engine/money";
 import { txnLink } from "@/lib/filters";
@@ -72,6 +74,7 @@ export default async function PayeesPage({ searchParams }: { searchParams: Promi
     payee || q ? loadPayee(user, { payee, q, dir, n, freq }) : Promise.resolve(null),
   ]);
   const s = result?.summary;
+  const docs = result?.label ? await docsForName(user.id, result.label) : null;
   const monthHref = (m: string) => txnLink({}, { month: m, ...(payee ? { merchant: payee } : { q }) });
 
   return (
@@ -106,6 +109,12 @@ export default async function PayeesPage({ searchParams }: { searchParams: Promi
               <span className="text-xs text-slate-500">{result.saved || freq ? "as you chose" : "detected from the payments"}</span>
             </div>
             <p className="mb-4 text-base text-slate-800" data-testid="payee-summary"><Summary s={s} dir={dir} c={c} /></p>
+            {docs && (docs.statements > 0 || docs.invoices > 0) && (
+              <p className="-mt-2 mb-4 text-sm" data-testid="payee-docs">
+                <Link className="text-brand-700 hover:underline" href={`/reports/suppliers#supplier-${supplierKey(result.label).replace(/\s+/g, "-")}`}>
+                  {[docs.statements ? `${docs.statements} statement${docs.statements === 1 ? "" : "s"}` : "", docs.invoices ? `${docs.invoices} invoice${docs.invoices === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} from {result.label} on file →</Link>
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="payee-months">
               {s.months.map((m) => (
                 <Link key={m.month} href={monthHref(m.month)} className={clsx("rounded-xl border p-3 transition hover:shadow-sm", STATUS[m.status].box)} data-status={m.status}>

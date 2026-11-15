@@ -135,6 +135,7 @@ model User {
   tenants        Tenant[]
   bankConnections BankConnection[]
   supplierInvoices SupplierInvoice[]
+  supplierStatements SupplierStatementFile[]
 }
 
 /// One-time password reset link. Only a hash of the token is stored; it expires and works once.
@@ -616,6 +617,29 @@ model SupplierInvoice {
   currency       String    @default("CAD")
   /// A bank payment you linked by hand (otherwise matched automatically).
   transactionId  String?
+  fileName       String
+  sha256         String
+  file           Bytes // AES-256-GCM encrypted
+  createdAt      DateTime  @default(now())
+
+  @@unique([userId, sha256])
+  @@index([userId, supplier])
+}
+
+/// A statement from a supplier or payee ("État de compte / Statement") you imported. What it says is
+/// kept as read; it's checked against your bank transactions each time it's shown.
+model SupplierStatementFile {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supplier       String
+  customer       String?
+  statementDate  DateTime?
+  amountDueCents Int?
+  /// The lines read from it (dates, invoices, payments, balances).
+  data           Json
+  /// The name they go by on your bank statements, if different.
+  otherName      String?
   fileName       String
   sha256         String
   file           Bytes // AES-256-GCM encrypted
