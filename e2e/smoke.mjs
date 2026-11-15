@@ -702,6 +702,107 @@ await Promise.all([page.waitForURL(/\/reports\/suppliers\/statements\//), page.l
 await Promise.all([page.waitForURL(/\/reports\/suppliers$/), page.click("button:has-text('Remove this statement')")]);
 await page.waitForLoadState("networkidle");
 check((await page.locator("[data-testid=statement-table]").count()) === 0 && (await page.locator("[data-testid=invoice-table] tbody tr").count()) === 1, "supplier import: an invoice and a statement can be removed");
+
+// Portfolio: financing, units, TAL, capex, calendar — building by building.
+await go(`${BASE}/`);
+await page.selectOption("[data-testid=scope-switch]", { label: "All companies" }).catch(() => {});
+await page.waitForLoadState("networkidle");
+await go(`${BASE}/portfolio`);
+check(await page.isVisible("aside >> a:has-text('Portfolio')") && await page.isVisible("aside >> a:has-text('Arrears & TAL')"), "Portfolio and its pages are in the side menu");
+for (const [id, v] of [["#fiveYearRate", "5.00"], ["#talGuideline", "3.10"], ["#maxLtv", "75"], ["#minDcr", "1.10"], ["#amortYears", "25"]]) await page.fill(id, v);
+await page.click("form:has(#fiveYearRate) button:has-text('Save')");
+await page.waitForSelector("text=Every building is recalculated", { timeout: 15000 });
+async function addMortgage(building, balance) {
+  await page.selectOption("#b-new", { label: building });
+  for (const [id, v] of [["#l-new", "Desjardins"], ["#bal-new", balance], ["#ba-new", "2025-07-01"], ["#r-new", "3.43"], ["#a-new", "25"], ["#m-new", "2030-07-01"]]) await page.fill(id, v);
+  await page.click("form:has(#l-new) button:has-text('Add mortgage')");
+  await page.waitForSelector(`text=Mortgage saved for ${building}`, { timeout: 15000 });
+  await go(`${BASE}/portfolio`);
+}
+await addMortgage("12 rue Principale", "1000000");
+await addMortgage("40 avenue des Érables", "600000");
+async function setFinance(building, value, noi) {
+  const row = page.locator(`[data-testid=dcr-table] tr[data-building='${building}']`);
+  await row.locator("summary").click();
+  if (value) await row.locator("input[name=value]").fill(value);
+  await row.locator("input[name=noi]").fill(noi);
+  await row.locator("button:has-text('Save')").click();
+  await page.waitForSelector(`text=Saved for ${building}`, { timeout: 15000 });
+  await go(`${BASE}/portfolio`);
+}
+await setFinance("12 rue Principale", "2000000", "90000");
+await setFinance("40 avenue des Érables", "", "30000");
+const dcrOf = async (b) => Number(await page.locator(`[data-testid=dcr-table] tr[data-building='${b}'] td:nth-child(4) [data-dcr]`).getAttribute("data-dcr"));
+const strong = await dcrOf("12 rue Principale"), weakDcr = await dcrOf("40 avenue des Érables");
+const blendedTxt = await page.locator("[data-testid=dcr-blended]").innerText();
+check(strong > 1.4 && weakDcr < 1.1 && /1\.2\d/.test(blendedTxt), `DCR by building, not blended (${strong} and ${weakDcr}; blended ${blendedTxt.match(/\d\.\d\d/)?.[0]})`);
+check(/40 avenue des Érables.*below 1\.10.*blended 1\.2\d hides it/s.test(await page.locator("[data-testid=dcr-weak]").innerText()) && (await page.locator(`[data-testid=dcr-table] tr[data-building='40 avenue des Érables'] .bg-red-100`).count()) >= 1, "the weak building is flagged red, and the blended number is shown to hide it");
+const changes = await page.locator("[data-testid=renewals] tr[data-mortgage]").evaluateAll((els) => els.map((e) => Number(e.querySelector("[data-change]")?.getAttribute("data-change"))));
+check(changes.length === 2 && changes.every((x) => x > 0) && /next Jul 1, 2030/.test(await page.locator("[data-testid=renewals]").innerText()), `renewal countdown: each mortgage re-priced at today's rate, payment change shown (${changes.map((x) => (x / 100).toFixed(0)).join(", ")} $/yr)`);
+const release = Number(await page.locator("[data-testid=refi] tr[data-building='12 rue Principale'] [data-release]").getAttribute("data-release"));
+check(release > 10000000 && /limited by income/.test(await page.locator("[data-testid=refi] tr[data-building='12 rue Principale']").innerText()), `refinance headroom by building (${(release / 100).toFixed(0)} $ could be released)`);
+await shot("30-portfolio-financing");
+
+await go(`${BASE}/portfolio/units`);
+const emptyRow = page.locator("[data-testid=vacancy] tr[data-vacant='1']").filter({ hasText: "Unit 04" });
+await emptyRow.locator("summary").click();
+await emptyRow.locator("input[name=since]").fill("2026-10-01");
+await emptyRow.locator("input[name=rent]").fill("1100");
+await emptyRow.locator("button:has-text('Save')").click();
+await page.waitForSelector("[data-testid=vacancy] >> text=Empty since Oct 1, 2026", { timeout: 15000 });
+const lostTxt = await page.locator("[data-testid=vacancy] tr[data-vacant='1']").filter({ hasText: "Unit 04" }).innerText();
+check(/\$\d[\d,]*\.\d\d/.test(lostTxt) && /\t\d{2,}\t/.test(lostTxt), `vacancy: days empty and rent lost so far (${lostTxt.replace(/\s+/g, " ")})`);
+const marie = page.locator("[data-testid=increases] tr").filter({ hasText: "Marie Tremblay" });
+check(/\$1,250\.00 → \$1,289\.00/.test(await marie.innerText()), "rent increase planner: TAL guideline applied to the lease");
+check(/Jan 1, 2027 – Mar 31, 2027/.test(await marie.innerText()), "rent increase planner: notice window 3 to 6 months before the lease ends");
+await marie.locator("summary").click();
+await marie.locator("input[name=sentAt]").fill("2026-11-15");
+await marie.locator("button:has-text('Save')").click();
+await page.waitForFunction(() => [...document.querySelectorAll("[data-testid=increases] tr")].some((r) => r.textContent.includes("Marie Tremblay") && r.getAttribute("data-status") === "SENT"), null, { timeout: 15000 });
+check(true, "rent increase planner: notice recorded");
+await shot("31-portfolio-units");
+
+await go(`${BASE}/portfolio/tal`);
+await page.selectOption("#t-new", { label: (await page.locator("#t-new option", { hasText: "Jean Gagnon" }).first().textContent()).trim() });
+for (const [id, v] of [["#no-new", "123456"], ["#c-new", "1960"], ["#sa-new", "500"], ["#sd-new", "2026-09-30"]]) await page.fill(id, v);
+await page.fill("#h-new", "2026-12-08T09:30");
+await page.click("form:has(#no-new) button:has-text('Open the file')");
+await page.waitForSelector("text=TAL file saved", { timeout: 15000 });
+await go(`${BASE}/portfolio/tal`);
+const talTxt = await page.locator("[data-testid=tal-files] li[data-overdue='1']").innerText().catch(() => "");
+check(/Jean Gagnon/.test(talTxt) && /file 123456/.test(talTxt) && /due Sep 30, 2026 · NOT PAID/.test(talTxt) && /Dec 8, 2026/.test(talTxt), "TAL tracker: amount, hearing date, and a missed settlement deadline flagged");
+
+await go(`${BASE}/portfolio/capex`);
+const card = page.locator("[data-testid=capex-building]").filter({ hasText: "12 rue Principale" }).first();
+await card.locator("summary:has-text('Plan work')").click();
+await card.locator("input[name=title]").first().fill("Roof replacement");
+await card.locator("input[name=estimate]").first().fill("40000");
+await card.locator("form:has(input[name=title]) button:has-text('Add')").first().click();
+await page.waitForSelector("text=Roof replacement", { timeout: 15000 });
+await card.locator("input[name=amount]").fill("25000");
+await card.locator("button:has-text('Add to reserve ledger')").click();
+await page.waitForFunction(() => document.querySelector("[data-testid=capex-building] [data-gap]")?.getAttribute("data-gap") === "1500000", null, { timeout: 15000 });
+check(true, "capex and reserve: planned work against the reserve balance ($15,000 short)");
+await card.locator("summary:has-text('Add a rebate claim')").click();
+await card.locator("input[name=equipment]").last().fill("Heat pump, unit 02");
+await card.locator("input[name=claim]").last().fill("5000");
+await card.locator("form:has(input[name=equipment]) button:has-text('Add')").last().click();
+await page.waitForSelector("[data-testid=rebates] li[data-status=TO_SUBMIT] >> text=Heat pump, unit 02", { timeout: 15000 });
+check(true, "rebate tracker: LogisVert claim added, pending");
+await shot("32-portfolio-capex");
+
+await go(`${BASE}/portfolio/calendar`);
+await page.selectOption("#kind", "MUNICIPAL_TAX");
+await page.fill("#title", "Municipal taxes, 1st installment");
+await page.fill("#date", "2027-03-01");
+await page.fill("#amount", "8000");
+await page.click("form:has(#title) button:has-text('Add')");
+await page.waitForSelector("text=Added to the calendar", { timeout: 15000 });
+await go(`${BASE}/portfolio/calendar`);
+const cal = await page.locator("[data-testid=calendar]").innerText();
+check(/March 2027[\s\S]*Municipal tax[\s\S]*Municipal taxes, 1st installment/i.test(cal) && /TAL hearing: Jean Gagnon/.test(cal), "calendar: tax installment, TAL hearing in date order");
+check(/Jean Gagnon: settlement payment due/.test(await page.locator("[data-testid=calendar-late]").innerText().catch(() => "")), "calendar: missed settlement deadline shown as past due");
+await shot("33-portfolio-calendar");
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

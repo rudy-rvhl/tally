@@ -136,6 +136,14 @@ model User {
   bankConnections BankConnection[]
   supplierInvoices SupplierInvoice[]
   supplierStatements SupplierStatementFile[]
+  mortgages        Mortgage[]
+  portfolioSettings PortfolioSettings?
+  rentIncreases    RentIncrease[]
+  talFiles         TalFile[]
+  capexItems       CapexItem[]
+  reserveEntries   ReserveEntry[]
+  rebates          Rebate[]
+  fixedDates       FixedDate[]
 }
 
 /// One-time password reset link. Only a hash of the token is stored; it expires and works once.
@@ -177,9 +185,21 @@ model Building {
   address   String?
   createdAt DateTime @default(now())
 
+  /// Today's market value (for refinance headroom) and when it was estimated.
+  marketValueCents Int?
+  valueAsOf        DateTime? @db.Date
+  /// Annual net operating income, when you'd rather set it than have it worked out from transactions.
+  noiOverrideCents Int?
+
   accounts     Account[]
   transactions Transaction[]
   tenants      Tenant[]
+  mortgages    Mortgage[]
+  capexItems   CapexItem[]
+  reserveEntries ReserveEntry[]
+  rebates      Rebate[]
+  fixedDates   FixedDate[]
+  talFiles     TalFile[]
 
   @@unique([companyId, name])
   @@index([userId])
@@ -433,11 +453,15 @@ model Tenant {
   /// "Balance due" from an imported rent roll report (positive = owes you, negative = credit).
   reportedBalanceCents Int?
   reportedBalanceAsOf  DateTime? @db.Date
+  /// Empty units: since when.
+  vacantSince  DateTime?    @db.Date
   /// Where this row came from, e.g. "Rent roll import (Stessa) 2026-11-11".
   source       String?
   createdAt    DateTime     @default(now())
 
   payments Transaction[]
+  rentIncreases RentIncrease[]
+  talFiles      TalFile[]
 
   @@index([userId])
 }
@@ -647,4 +671,174 @@ model SupplierStatementFile {
 
   @@unique([userId, sha256])
   @@index([userId, supplier])
+}
+
+/// A mortgage on a building. Balance and payment roll forward from the date you entered them.
+model Mortgage {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buildingId         String
+  building           Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  lender             String
+  balanceCents       Int
+  balanceAsOf        DateTime @db.Date
+  /// 343 = 3.43%
+  rateBps            Int
+  /// Amortization left on balanceAsOf, in months.
+  amortizationMonths Int
+  /// Payment per period; worked out from balance, rate and amortization when empty.
+  paymentCents       Int?
+  paymentsPerYear    Int      @default(12)
+  /// End of the term (renewal date).
+  maturityDate       DateTime @db.Date
+  notes              String?
+  createdAt          DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Your assumptions for the portfolio pages.
+model PortfolioSettings {
+  userId            String  @id
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Today's 5-year fixed rate (basis points), as quoted by your lender.
+  fiveYearRateBps   Int?
+  /// This year's TAL rent increase guideline (basis points).
+  talGuidelineBps   Int?
+  /// Lender's maximum loan-to-value for a refinance (basis points), and minimum debt coverage (×100).
+  maxLtvBps         Int     @default(7500)
+  minDcrX100        Int     @default(110)
+  /// Amortization used to size a new loan, in years.
+  qualifyingAmortYears Int  @default(25)
+  updatedAt         DateTime @updatedAt
+}
+
+/// A rent increase for a lease renewal: proposed rent and when the notice went out.
+model RentIncrease {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// The lease end this increase is for.
+  leaseEnd          DateTime @db.Date
+  currentRentCents  Int
+  proposedRentCents Int
+  noticeSentAt      DateTime? @db.Date
+  /// PENDING | ACCEPTED | REFUSED (tenant answers within a month; no answer = accepted)
+  response          String   @default("PENDING")
+  notes             String?
+  createdAt         DateTime @default(now())
+
+  @@unique([tenantId, leaseEnd])
+}
+
+/// A Tribunal administratif du logement file: arrears, hearing, settlement.
+model TalFile {
+  id                    String    @id @default(cuid())
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId              String?
+  tenant                Tenant?   @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  buildingId            String?
+  building              Building? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  tenantName            String
+  unit                  String?
+  fileNo                String?
+  /// NON_PAYMENT | LATE_PAYMENT | DAMAGE | REPOSSESSION | RENT_FIXING | OTHER
+  reason                String    @default("NON_PAYMENT")
+  amountClaimedCents    Int?
+  filedAt               DateTime? @db.Date
+  hearingAt             DateTime?
+  decision              String?
+  settlementAmountCents Int?
+  settlementDueAt       DateTime? @db.Date
+  settlementPaidAt      DateTime? @db.Date
+  /// OPEN | SETTLED | CLOSED
+  status                String    @default("OPEN")
+  notes                 String?
+  createdAt             DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Planned or done capital work on a building.
+model CapexItem {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buildingId    String
+  building      Building  @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  title         String
+  category      String?
+  plannedFor    DateTime? @db.Date
+  estimateCents Int
+  actualCents   Int?
+  /// PLANNED | IN_PROGRESS | DONE | CANCELLED
+  status        String    @default("PLANNED")
+  completedAt   DateTime? @db.Date
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Money put into (+) or taken out of (−) a building's reserve.
+model ReserveEntry {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buildingId  String
+  building    Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  date        DateTime @db.Date
+  amountCents Int
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// A rebate claim (e.g. LogisVert for a heat pump).
+model Rebate {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buildingId    String
+  building      Building  @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit          String?
+  program       String    @default("LogisVert")
+  equipment     String
+  installedAt   DateTime? @db.Date
+  costCents     Int?
+  claimCents    Int
+  /// TO_SUBMIT | SUBMITTED | APPROVED | RECEIVED | REFUSED
+  status        String    @default("TO_SUBMIT")
+  submittedAt   DateTime? @db.Date
+  receivedAt    DateTime? @db.Date
+  receivedCents Int?
+  reference     String?
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// A date that comes back: tax installments, insurance renewals, rate resets.
+model FixedDate {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buildingId   String?
+  building     Building? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  /// MUNICIPAL_TAX | SCHOOL_TAX | INSURANCE | RATE_RESET | OTHER
+  kind         String
+  title        String
+  date         DateTime  @db.Date
+  amountCents  Int?
+  repeatsYearly Boolean  @default(true)
+  notes        String?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
 }

@@ -1,0 +1,244 @@
+"use server";
+/** Portfolio forms: settings, building value, mortgages, vacancies, rent increases, TAL files, capex, reserves, rebates, fixed dates. */
+import { revalidatePath } from "next/cache";
+import { prisma } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
+import { audit } from "@/lib/services/audit";
+import { parseAmountToCents } from "@/lib/engine/money";
+import type { ActionState } from "./actions";
+
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const money = (f: FormData, k: string) => { const v = str(f, k); return v ? parseAmountToCents(v.replace(/[$\s]/g, "")) : null; };
+const date = (f: FormData, k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(str(f, k)) ? new Date(`${str(f, k)}T00:00:00Z`) : null);
+/** "3.43", "3,43 %" → 343 basis points. */
+const bps = (f: FormData, k: string) => { const v = str(f, k).replace(",", ".").replace(/[%\s]/g, ""); if (!v) return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < 100 ? Math.round(n * 100) : NaN; };
+const refresh = () => revalidatePath("/portfolio", "layout");
+const ok = (message: string): ActionState => ({ ok: true, message });
+
+async function ownBuilding(userId: string, id: string) {
+  return id ? prisma.building.findFirst({ where: { id, userId }, select: { id: true, name: true } }) : null;
+}
+
+export async function savePortfolioSettingsAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const rate = bps(f, "fiveYearRate"), tal = bps(f, "talGuideline"), ltv = bps(f, "maxLtv");
+  const minDcr = Number(str(f, "minDcr").replace(",", ".")), amort = Number(str(f, "amortYears"));
+  if (Number.isNaN(rate) || Number.isNaN(tal) || Number.isNaN(ltv)) return { error: "Enter rates as percentages, e.g. 4.89." };
+  if (!(minDcr >= 1 && minDcr <= 2)) return { error: "Minimum debt coverage is usually between 1.10 and 1.30." };
+  if (!(amort >= 5 && amort <= 50)) return { error: "Qualifying amortization is in years, e.g. 25." };
+  const data = { fiveYearRateBps: rate, talGuidelineBps: tal, maxLtvBps: ltv ?? 7500, minDcrX100: Math.round(minDcr * 100), qualifyingAmortYears: Math.round(amort) };
+  await prisma.portfolioSettings.upsert({ where: { userId: u.id }, update: data, create: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "PortfolioSettings", u.id, "portfolio.settings", undefined, data);
+  refresh();
+  return ok("Saved. Every building is recalculated with these numbers.");
+}
+
+export async function saveBuildingFinanceAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  if (!b) return { error: "Building not found." };
+  const data = { marketValueCents: money(f, "value"), valueAsOf: date(f, "valueAsOf") ?? (money(f, "value") !== null ? new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) : null), noiOverrideCents: money(f, "noi") };
+  await prisma.building.update({ where: { id: b.id }, data });
+  await audit(prisma, u.id, "Building", b.id, "building.finance", undefined, data);
+  refresh();
+  return ok(`Saved for ${b.name}.`);
+}
+
+export async function saveMortgageAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  if (!b) return { error: "Choose the building." };
+  const balance = money(f, "balance"), rate = bps(f, "rate"), asOf = date(f, "balanceAsOf"), maturity = date(f, "maturityDate");
+  const years = Number(str(f, "amortYears").replace(",", "."));
+  if (!str(f, "lender")) return { error: "Enter the lender, e.g. Desjardins." };
+  if (balance === null || balance <= 0) return { error: "Enter the balance owed." };
+  if (rate === null || Number.isNaN(rate) || rate <= 0) return { error: "Enter the interest rate, e.g. 3.43." };
+  if (!asOf || !maturity) return { error: "Enter the date of the balance and the renewal date." };
+  if (!(years > 0 && years <= 50)) return { error: "Enter the amortization left, in years (e.g. 22.5)." };
+  const data = {
+    buildingId: b.id, lender: str(f, "lender").slice(0, 80), balanceCents: balance, balanceAsOf: asOf, rateBps: rate!, amortizationMonths: Math.round(years * 12),
+    paymentCents: money(f, "payment"), paymentsPerYear: [12, 26, 52, 24].includes(Number(str(f, "perYear"))) ? Number(str(f, "perYear")) : 12, maturityDate: maturity, notes: str(f, "notes") || null,
+  };
+  const id = str(f, "id");
+  if (id) {
+    const m = await prisma.mortgage.findFirst({ where: { id, userId: u.id } });
+    if (!m) return { error: "Mortgage not found." };
+    await prisma.mortgage.update({ where: { id }, data });
+  } else await prisma.mortgage.create({ data: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "Mortgage", id || "new", id ? "mortgage.update" : "mortgage.create", undefined, data);
+  refresh();
+  return ok(`Mortgage saved for ${b.name}.`);
+}
+
+export async function deleteMortgageAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const r = await prisma.mortgage.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  if (r.count) await audit(prisma, u.id, "Mortgage", str(f, "id"), "mortgage.delete", undefined, undefined);
+  refresh();
+  return ok("Mortgage removed.");
+}
+
+/** When an empty unit became empty (creates the unit's "vacant" row if there isn't one). */
+export async function vacantSinceAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const since = date(f, "since");
+  if (!since) return { error: "Enter the date the unit became empty." };
+  const id = str(f, "vacancyId");
+  if (id) {
+    const t = await prisma.tenant.findFirst({ where: { id, userId: u.id, status: "VACANT" } });
+    if (!t) return { error: "Unit not found." };
+    await prisma.tenant.update({ where: { id }, data: { vacantSince: since, ...(money(f, "rent") ? { rentCents: money(f, "rent")! } : {}) } });
+  } else {
+    const b = await ownBuilding(u.id, str(f, "buildingId"));
+    if (!b) return { error: "Building not found." };
+    await prisma.tenant.create({ data: { userId: u.id, buildingId: b.id, unit: str(f, "unit") || null, name: "Vacant", status: "VACANT", rentCents: money(f, "rent") ?? 0, vacantSince: since, source: "Portfolio" } });
+  }
+  await audit(prisma, u.id, "Tenant", id || "new", "unit.vacant_since", undefined, { since: str(f, "since") });
+  refresh();
+  return ok("Saved.");
+}
+
+export async function saveRentIncreaseAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const t = await prisma.tenant.findFirst({ where: { id: str(f, "tenantId"), userId: u.id } });
+  const leaseEnd = date(f, "leaseEnd"), proposed = money(f, "proposed");
+  if (!t || !leaseEnd) return { error: "Tenant or lease end not found." };
+  if (proposed === null || proposed <= 0) return { error: "Enter the new rent." };
+  const response = ["PENDING", "ACCEPTED", "REFUSED"].includes(str(f, "response")) ? str(f, "response") : "PENDING";
+  const data = { currentRentCents: t.rentCents, proposedRentCents: proposed, noticeSentAt: date(f, "sentAt"), response, notes: str(f, "notes") || null };
+  await prisma.rentIncrease.upsert({ where: { tenantId_leaseEnd: { tenantId: t.id, leaseEnd } }, update: data, create: { userId: u.id, tenantId: t.id, leaseEnd, ...data } });
+  await audit(prisma, u.id, "Tenant", t.id, "rent_increase.save", undefined, { leaseEnd: str(f, "leaseEnd"), ...data });
+  refresh();
+  return ok(data.noticeSentAt ? "Notice recorded." : "Saved.");
+}
+
+export async function saveTalFileAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const tenant = str(f, "tenantId") ? await prisma.tenant.findFirst({ where: { id: str(f, "tenantId"), userId: u.id } }) : null;
+  const name = tenant?.name ?? str(f, "tenantName");
+  if (!name) return { error: "Choose the tenant (or type their name)." };
+  const hearing = str(f, "hearingAt");
+  const data = {
+    tenantId: tenant?.id ?? null, buildingId: tenant?.buildingId ?? ((await ownBuilding(u.id, str(f, "buildingId")))?.id ?? null), tenantName: name, unit: tenant?.unit ?? (str(f, "unit") || null),
+    fileNo: str(f, "fileNo") || null, reason: str(f, "reason") || "NON_PAYMENT", amountClaimedCents: money(f, "claimed"), filedAt: date(f, "filedAt"),
+    hearingAt: /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(hearing) ? new Date(hearing.length === 10 ? `${hearing}T09:00:00` : hearing) : null,
+    decision: str(f, "decision") || null, settlementAmountCents: money(f, "settlement"), settlementDueAt: date(f, "settlementDueAt"), settlementPaidAt: date(f, "settlementPaidAt"),
+    status: ["OPEN", "SETTLED", "CLOSED"].includes(str(f, "status")) ? str(f, "status") : "OPEN", notes: str(f, "notes") || null,
+  };
+  const id = str(f, "id");
+  if (id) {
+    if (!(await prisma.talFile.findFirst({ where: { id, userId: u.id } }))) return { error: "File not found." };
+    await prisma.talFile.update({ where: { id }, data });
+  } else await prisma.talFile.create({ data: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "TalFile", id || "new", id ? "tal.update" : "tal.create", undefined, { tenant: name, fileNo: data.fileNo });
+  refresh();
+  return ok("TAL file saved.");
+}
+
+export async function deleteTalFileAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.talFile.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  refresh();
+  return ok("Removed.");
+}
+
+export async function saveCapexAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  if (!b) return { error: "Choose the building." };
+  const estimate = money(f, "estimate");
+  if (!str(f, "title")) return { error: "Describe the work, e.g. Roof replacement." };
+  if (estimate === null) return { error: "Enter the estimated cost." };
+  const status = ["PLANNED", "IN_PROGRESS", "DONE", "CANCELLED"].includes(str(f, "status")) ? str(f, "status") : "PLANNED";
+  const data = { buildingId: b.id, title: str(f, "title").slice(0, 120), category: str(f, "category") || null, plannedFor: date(f, "plannedFor"), estimateCents: estimate, actualCents: money(f, "actual"), status, completedAt: status === "DONE" ? date(f, "completedAt") ?? new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) : null, notes: str(f, "notes") || null };
+  const id = str(f, "id");
+  if (id) {
+    if (!(await prisma.capexItem.findFirst({ where: { id, userId: u.id } }))) return { error: "Item not found." };
+    await prisma.capexItem.update({ where: { id }, data });
+  } else await prisma.capexItem.create({ data: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "CapexItem", id || "new", "capex.save", undefined, data);
+  refresh();
+  return ok("Saved.");
+}
+
+export async function deleteCapexAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.capexItem.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  refresh();
+  return ok("Removed.");
+}
+
+export async function addReserveAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  const amount = money(f, "amount");
+  if (!b) return { error: "Choose the building." };
+  if (!amount) return { error: "Enter the amount (negative when money is taken out of the reserve)." };
+  const signed = str(f, "direction") === "out" ? -Math.abs(amount) : Math.abs(amount);
+  await prisma.reserveEntry.create({ data: { userId: u.id, buildingId: b.id, date: date(f, "date") ?? new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`), amountCents: signed, note: str(f, "note") || null } });
+  await audit(prisma, u.id, "ReserveEntry", b.id, "reserve.add", undefined, { amountCents: signed });
+  refresh();
+  return ok("Reserve updated.");
+}
+
+export async function deleteReserveAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.reserveEntry.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  refresh();
+  return ok("Removed.");
+}
+
+export async function saveRebateAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  const claim = money(f, "claim");
+  if (!b) return { error: "Choose the building." };
+  if (!str(f, "equipment")) return { error: "Describe the equipment, e.g. heat pump, unit 3." };
+  if (claim === null) return { error: "Enter the rebate amount claimed." };
+  const status = ["TO_SUBMIT", "SUBMITTED", "APPROVED", "RECEIVED", "REFUSED"].includes(str(f, "status")) ? str(f, "status") : "TO_SUBMIT";
+  const data = {
+    buildingId: b.id, unit: str(f, "unit") || null, program: str(f, "program") || "LogisVert", equipment: str(f, "equipment").slice(0, 120), installedAt: date(f, "installedAt"),
+    costCents: money(f, "cost"), claimCents: claim, status, submittedAt: date(f, "submittedAt"), receivedAt: status === "RECEIVED" ? date(f, "receivedAt") ?? new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) : date(f, "receivedAt"),
+    receivedCents: money(f, "received") ?? (status === "RECEIVED" ? claim : null), reference: str(f, "reference") || null, notes: str(f, "notes") || null,
+  };
+  const id = str(f, "id");
+  if (id) {
+    if (!(await prisma.rebate.findFirst({ where: { id, userId: u.id } }))) return { error: "Rebate not found." };
+    await prisma.rebate.update({ where: { id }, data });
+  } else await prisma.rebate.create({ data: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "Rebate", id || "new", "rebate.save", undefined, data);
+  refresh();
+  return ok("Rebate saved.");
+}
+
+export async function deleteRebateAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.rebate.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  refresh();
+  return ok("Removed.");
+}
+
+export async function saveFixedDateAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const d = date(f, "date");
+  if (!str(f, "title")) return { error: "Describe the date, e.g. Municipal taxes, 1st installment." };
+  if (!d) return { error: "Enter the date." };
+  const b = str(f, "buildingId") ? await ownBuilding(u.id, str(f, "buildingId")) : null;
+  const kind = ["MUNICIPAL_TAX", "SCHOOL_TAX", "INSURANCE", "RATE_RESET", "OTHER"].includes(str(f, "kind")) ? str(f, "kind") : "OTHER";
+  const data = { buildingId: b?.id ?? null, kind, title: str(f, "title").slice(0, 120), date: d, amountCents: money(f, "amount"), repeatsYearly: f.get("yearly") === "on", notes: str(f, "notes") || null };
+  const id = str(f, "id");
+  if (id) {
+    if (!(await prisma.fixedDate.findFirst({ where: { id, userId: u.id } }))) return { error: "Date not found." };
+    await prisma.fixedDate.update({ where: { id }, data });
+  } else await prisma.fixedDate.create({ data: { userId: u.id, ...data } });
+  await audit(prisma, u.id, "FixedDate", id || "new", "calendar.save", undefined, data);
+  refresh();
+  return ok("Added to the calendar.");
+}
+
+export async function deleteFixedDateAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.fixedDate.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
+  refresh();
+  return ok("Removed.");
+}
