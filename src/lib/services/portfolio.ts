@@ -208,7 +208,7 @@ export async function loadCapex(user: Pick<User, "id" | "baseCurrency">) {
 }
 
 // ---------- calendar
-export type CalendarKind = "MUNICIPAL_TAX" | "SCHOOL_TAX" | "INSURANCE" | "RATE_RESET" | "OTHER" | "MORTGAGE_RENEWAL" | "RENT_NOTICE" | "TAL_HEARING" | "TAL_SETTLEMENT" | "CAPEX" | "LEASE_END";
+export type CalendarKind = "MUNICIPAL_TAX" | "SCHOOL_TAX" | "INSURANCE" | "RATE_RESET" | "OTHER" | "MORTGAGE_RENEWAL" | "RENT_NOTICE" | "TAL_HEARING" | "TAL_SETTLEMENT" | "CAPEX" | "LEASE_END" | "WORK_ORDER" | "BILL";
 export interface CalendarItem { date: string; kind: CalendarKind; title: string; building: string | null; amountCents: number | null; href?: string; fixedId?: string; overdue?: boolean }
 
 export async function loadCalendar(user: Pick<User, "id" | "baseCurrency">, monthsAhead = 12) {
@@ -244,6 +244,13 @@ export async function loadCalendar(user: Pick<User, "id" | "baseCurrency">, mont
     if (f.hearingAt) items.push({ date: iso(f.hearingAt), kind: "TAL_HEARING", title: `TAL hearing: ${f.tenantName}${f.fileNo ? ` (file ${f.fileNo})` : ""}`, building: f.buildingId ? name.get(f.buildingId) ?? null : null, amountCents: f.amountClaimedCents, href: "/portfolio/tal" });
     if (f.settlementDueAt && !f.settlementPaidAt) items.push({ date: iso(f.settlementDueAt), kind: "TAL_SETTLEMENT", title: `${f.tenantName}: settlement payment due`, building: f.buildingId ? name.get(f.buildingId) ?? null : null, amountCents: f.settlementAmountCents, href: "/portfolio/tal", overdue: f.settlementDueAt < now });
   }
+  // Operations: scheduled repairs, and unpaid bills by due date.
+  const [work, bills] = await Promise.all([
+    prisma.workOrder.findMany({ where: { userId: user.id, status: { in: ["NEW", "SCHEDULED", "IN_PROGRESS", "WAITING"] }, scheduledFor: { not: null }, OR: [{ buildingId: { in: [...name.keys()] } }, { buildingId: null }] }, include: { contact: { select: { name: true } } } }),
+    import("./ops").then((m) => m.loadBills(user)),
+  ]);
+  for (const w of work) items.push({ date: iso(w.scheduledFor!), kind: "WORK_ORDER", title: `WO-${w.number} ${w.title}${w.contact ? ` (${w.contact.name})` : ""}`, building: w.buildingId ? name.get(w.buildingId) ?? null : null, amountCents: w.estimateCents, href: `/ops/work-orders#wo-${w.number}`, overdue: w.scheduledFor! < now });
+  for (const b of bills.unpaid) items.push({ date: b.due, kind: "BILL", title: `Pay ${b.supplier}${b.invoiceNo ? ` no. ${b.invoiceNo}` : ""}`, building: b.building, amountCents: b.totalCents, href: "/ops/bills", overdue: b.bucket === "OVERDUE" });
   for (const c of capex) items.push({ date: iso(c.plannedFor!), kind: "CAPEX", title: `Planned work: ${c.title}`, building: name.get(c.buildingId) ?? null, amountCents: c.estimateCents, href: "/portfolio/capex", overdue: c.plannedFor! < now });
   const keep = items.filter((i) => i.overdue || within(new Date(`${i.date}T00:00:00Z`)));
   return keep.sort((a, b) => Number(!!b.overdue && a.date >= iso(now)) - Number(!!a.overdue && b.date >= iso(now)) || a.date.localeCompare(b.date));

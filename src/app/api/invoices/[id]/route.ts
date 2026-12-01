@@ -8,7 +8,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (!user) return new Response("Please sign in.", { status: 401 });
   const { id } = await params;
   const inv = await prisma.supplierInvoice.findFirst({ where: { id, userId: user.id }, omit: { file: false } });
-  if (!inv) return new Response("Not found", { status: 404 });
+  if (!inv || !inv.file) return new Response("Not found", { status: 404 });
   const safeName = inv.fileName.replace(/[^\w.\- ]/g, "_");
   return new Response(new Uint8Array(decrypt(inv.file)), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${safeName}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox" } });
 }

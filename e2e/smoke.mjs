@@ -151,7 +151,7 @@ check(Math.abs(money(a1) - amazonAll) < 0.005, `Ask Amazon this year -> "${a1}"`
 await page.click("a:has-text('See the transactions')");
 await page.waitForURL(/transactions\?/);
 check(await page.isVisible("text=Amazon transactions"), "answer links to its source transactions");
-const a2 = await ask("What were my five largest expenses last month?");
+const a2 = await ask("What were my five largest expenses in October 2026?");
 check(/5 largest/.test(a2), `top five: "${a2}"`);
 const a3 = await ask("Which suppliers increased their prices?");
 check(/went up/.test(a3) && (await page.isVisible("text=Adobe")), `price increase found (Adobe): "${a3}"`);
@@ -803,6 +803,86 @@ const cal = await page.locator("[data-testid=calendar]").innerText();
 check(/March 2027[\s\S]*Municipal tax[\s\S]*Municipal taxes, 1st installment/i.test(cal) && /TAL hearing: Jean Gagnon/.test(cal), "calendar: tax installment, TAL hearing in date order");
 check(/Jean Gagnon: settlement payment due/.test(await page.locator("[data-testid=calendar-late]").innerText().catch(() => "")), "calendar: missed settlement deadline shown as past due");
 await shot("33-portfolio-calendar");
+
+// Operations (daily ERP): contacts, work orders, bills to pay, tasks, Today.
+const dayPlus = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+await go(`${BASE}/ops`);
+check(await page.isVisible("aside >> a:has-text('Operations')") && await page.isVisible("aside >> a:has-text('Work orders')") && await page.isVisible("[data-testid=today-stats]"), "Operations and Today are in the side menu");
+await go(`${BASE}/ops/contacts`);
+for (const [id, v] of [["#n-new", "Luc Exemple"], ["#co-new", "Plomberie Exemple Inc."], ["#t-new", "plumber"], ["#p-new", "514-555-0100"]]) await page.fill(id, v);
+await page.click("form:has(#n-new) button:has-text('Add contact')");
+await page.waitForSelector("text=Luc Exemple saved", { timeout: 15000 });
+await go(`${BASE}/ops/contacts`);
+check(await page.isVisible("[data-contact='Luc Exemple'] >> text=514-555-0100"), "contacts: contractor added with phone");
+// A work order started from a tenant's page.
+await go(`${BASE}/reports/rent-roll`);
+await Promise.all([page.waitForURL(/\/tenants\//), page.locator("a:has-text('Marie Tremblay')").first().click()]);
+await Promise.all([page.waitForURL(/\/ops\/work-orders\?tenant=/), page.click("[data-testid=tenant-new-wo]")]);
+check(/Marie Tremblay/.test(await page.locator("#tn-new").evaluate((e) => e.options[e.selectedIndex].text)), "work order: started from the tenant's page with the tenant filled in");
+await page.fill("#t-new", "Leaking tap in the kitchen");
+await page.selectOption("#c-new", "PLUMBING");
+await page.selectOption("#p-new", "URGENT");
+await page.selectOption("#co-new", { label: (await page.locator("#co-new option", { hasText: "Luc Exemple" }).textContent()).trim() });
+await page.fill("#s-new", dayPlus(2));
+await page.fill("#e-new", "250");
+await page.click("form:has(#t-new) button:has-text('Create work order')");
+await page.waitForSelector("text=/Work order WO-\\d+ created/", { timeout: 15000 });
+await go(`${BASE}/ops/work-orders`);
+const wo = page.locator("[data-testid=wo-list] li[data-status=NEW]").filter({ hasText: "Leaking tap" }).first();
+const woText = await wo.innerText();
+check(/WO-\d+/.test(woText) && /12 rue Principale/.test(woText) && /Marie Tremblay/.test(woText) && /Luc Exemple/.test(woText) && /Urgent/.test(woText), "work order: building, unit and tenant from the tenant; contractor and priority shown");
+await go(`${BASE}/ops`);
+check(/Leaking tap/.test(await page.locator("[data-testid=today-work]").innerText()), "Today: the urgent work order is listed");
+await go(`${BASE}/portfolio/calendar`);
+check(/Work order[\s\S]*Leaking tap in the kitchen \(Luc Exemple\)/.test(await page.locator("[data-testid=calendar]").innerText()), "calendar: the scheduled repair is on the calendar");
+await go(`${BASE}/ops/work-orders`);
+await page.locator("[data-testid=wo-list] li").filter({ hasText: "Leaking tap" }).first().locator("button:has-text('Scheduled')").click();
+await page.waitForFunction(() => [...document.querySelectorAll("[data-testid=wo-list] li")].some((l) => l.textContent.includes("Leaking tap") && l.getAttribute("data-status") === "SCHEDULED"), null, { timeout: 15000 });
+await page.locator("[data-testid=wo-list] li").filter({ hasText: "Leaking tap" }).first().locator("button:has-text('Mark done')").click();
+await page.waitForFunction(() => ![...document.querySelectorAll("[data-testid=wo-list] li")].some((l) => l.textContent.includes("Leaking tap") && l.getAttribute("data-status") !== "DONE"), null, { timeout: 15000 });
+await go(`${BASE}/ops/work-orders?show=all`);
+check((await page.locator("[data-testid=wo-list] li[data-status=DONE]").filter({ hasText: "Leaking tap" }).count()) === 1, "work order: scheduled, then done in one click each");
+await shot("34-ops-work-orders");
+// Bills to pay: one entered by hand overdue and paid by cheque; one due in a few days.
+await go(`${BASE}/ops/bills`);
+async function enterBill(supplier, total, date, due) {
+  await page.fill("#supplier", supplier); await page.fill("#total", total); await page.fill("#invoiceDate", date);
+  if (due) await page.fill("#dueDate", due);
+  await page.click("form:has(#supplier) button:has-text('Add bill')");
+  await page.waitForSelector(`text=Bill from ${supplier} added`, { timeout: 15000 });
+  await go(`${BASE}/ops/bills`);
+}
+await enterBill("Deneigement Exemple", "450", dayPlus(-40), "");
+await enterBill("Assurances Exemple", "1200", dayPlus(-5), dayPlus(4));
+const overdueTxt = await page.locator("[data-testid=bills-overdue]").innerText().catch(() => "");
+const weekTxt = await page.locator("[data-testid=bills-this_week], [data-testid=bills-today]").first().innerText().catch(() => "");
+check(/Deneigement Exemple/.test(overdueTxt) && /\$450\.00/.test(overdueTxt) && /Assurances Exemple/.test(weekTxt), "bills: overdue and due-this-week bills sorted by due date");
+await go(`${BASE}/ops`);
+check(/Assurances Exemple/.test(await page.locator("[data-testid=today-bills]").innerText()) && /Deneigement Exemple/.test(await page.locator("[data-testid=today-bills]").innerText()), "Today: bills overdue and due this week");
+await go(`${BASE}/ops/bills`);
+const overdueBill = page.locator("[data-testid=bills-overdue] li").filter({ hasText: "Deneigement Exemple" });
+await overdueBill.locator("summary").click();
+await overdueBill.locator("select[name=method]").selectOption("Cheque");
+await overdueBill.locator("input[name=ref]").fill("1042");
+await overdueBill.locator("button:has-text('Mark paid')").click();
+// Once paid it leaves the overdue list (its confirmation goes with it).
+await page.waitForFunction(() => !document.querySelector("[data-testid=bills-overdue]")?.textContent?.includes("Deneigement Exemple"), null, { timeout: 15000 });
+await go(`${BASE}/ops/bills`);
+check(!(await page.locator("[data-testid=bills-overdue]").count()) && /Deneigement Exemple[\s\S]*Cheque 1042/.test(await page.locator("[data-testid=bills-paid]").innerText()), "bills: a cheque payment recorded; the bill moves to paid");
+await go(`${BASE}/reports/suppliers`);
+check(/Deneigement Exemple/.test(await page.locator("[data-testid=supplier-card]").filter({ hasText: "Deneigement Exemple" }).innerText().catch(() => "")) && (await page.locator("[data-testid=supplier-card]").filter({ hasText: "Deneigement Exemple" }).locator("tr[data-status=PAID]").count()) === 1, "suppliers: the hand-entered bill is filed under its supplier, paid");
+await shot("35-ops-bills");
+// Tasks on Today.
+await go(`${BASE}/ops`);
+await page.fill("[data-testid=today-tasks] input[name=title]", "Call the insurer about the renewal");
+await page.click("[data-testid=today-tasks] button:has-text('Add')");
+await page.waitForSelector("[data-testid=today-tasks] >> text=Call the insurer about the renewal", { timeout: 15000 });
+check(true, "Today: a task added for today");
+await shot("36-ops-today");
+await page.click("[data-testid=today-tasks] button[aria-label='Done: Call the insurer about the renewal']");
+await page.waitForFunction(() => !document.querySelector("[data-testid=today-tasks]")?.textContent?.includes("Call the insurer"), null, { timeout: 15000 });
+await go(`${BASE}/ops/tasks?show=all`);
+check(await page.isVisible("li.line-through >> text=Call the insurer about the renewal"), "tasks: ticked off from Today, kept as done");
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

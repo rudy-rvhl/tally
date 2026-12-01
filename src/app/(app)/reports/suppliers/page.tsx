@@ -20,6 +20,7 @@ function Status({ r, c }: { r: InvoiceRow; c: string }) {
   if (s.status === "PAID" || s.status === "PAID_TOGETHER") return (
     <div>
       {pill("bg-emerald-100 text-emerald-800", s.status === "PAID_TOGETHER" ? `Paid (with ${s.paidWith - 1} other${s.paidWith > 2 ? "s" : ""})` : "Paid")}
+      {!s.payment && r.paidAt && <div className="mt-0.5 text-xs text-slate-600">{fmt(r.paidAt)}{r.paidMethod ? ` · ${r.paidMethod}` : ""}{r.paidRef ? ` ${r.paidRef}` : ""}</div>}
       {s.payment && <Link href={`/transactions/${s.payment.id}`} className="mt-0.5 block text-xs text-slate-600 hover:text-brand-700">{fmt(s.payment.date)} · {formatMoney(-s.payment.amountCents, c)} · {s.payment.account}</Link>}
     </div>
   );
@@ -105,7 +106,7 @@ function InvoiceSection({ g, c }: { g: SupplierGroup; c: string }) {
           <tbody className="divide-y divide-slate-100">
             {g.invoices.map((r) => (
               <tr key={r.id} data-status={r.state.status}>
-                <td className="whitespace-nowrap px-4 py-2"><a href={`/api/invoices/${r.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:text-brand-700"><FileText className="h-3.5 w-3.5" />{r.invoiceNo ?? "—"}</a></td>
+                <td className="whitespace-nowrap px-4 py-2">{r.hasFile ? <a href={`/api/invoices/${r.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:text-brand-700"><FileText className="h-3.5 w-3.5" />{r.invoiceNo ?? "—"}</a> : <span className="font-medium">{r.invoiceNo ?? "—"}</span>}</td>
                 <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmt(r.invoiceDate)}</td>
                 <td className="px-4 py-2">{r.description ?? ""}{r.building ? <div className="text-xs text-slate-500">{r.building}</div> : null}</td>
                 <td className="num px-4 py-2 text-right">{r.subtotalCents !== null ? formatMoney(r.subtotalCents, c) : "—"}</td>

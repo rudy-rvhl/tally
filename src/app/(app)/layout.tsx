@@ -15,7 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const accountant = user.mode === "ACCOUNTANT";
   return (
     <div className="min-h-screen lg:pl-64">
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col border-r border-slate-200 bg-white px-4 py-5 lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col overflow-y-auto border-r border-slate-200 bg-white px-4 py-5 lg:flex">
         <Link href="/" className="mb-6 px-2"><Logo /></Link>
         <SideNav reviewCount={reviewCount} accountant={accountant} />
       </aside>

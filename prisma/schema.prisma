@@ -144,6 +144,9 @@ model User {
   reserveEntries   ReserveEntry[]
   rebates          Rebate[]
   fixedDates       FixedDate[]
+  contacts         Contact[]
+  workOrders       WorkOrder[]
+  tasks            Task[]
 }
 
 /// One-time password reset link. Only a hash of the token is stored; it expires and works once.
@@ -200,6 +203,8 @@ model Building {
   rebates      Rebate[]
   fixedDates   FixedDate[]
   talFiles     TalFile[]
+  workOrders   WorkOrder[]
+  tasks        Task[]
 
   @@unique([companyId, name])
   @@index([userId])
@@ -462,6 +467,7 @@ model Tenant {
   payments Transaction[]
   rentIncreases RentIncrease[]
   talFiles      TalFile[]
+  workOrders    WorkOrder[]
 
   @@index([userId])
 }
@@ -642,8 +648,14 @@ model SupplierInvoice {
   /// A bank payment you linked by hand (otherwise matched automatically).
   transactionId  String?
   fileName       String
-  sha256         String
-  file           Bytes // AES-256-GCM encrypted
+  /// Bills entered by hand have no file.
+  sha256         String?
+  file           Bytes? // AES-256-GCM encrypted
+  /// Paid outside your imported statements (cheque, cash, card): recorded by hand.
+  paidAt         DateTime? @db.Date
+  paidMethod     String?
+  paidRef        String?
+  workOrders     WorkOrder[]
   createdAt      DateTime  @default(now())
 
   @@unique([userId, sha256])
@@ -841,4 +853,81 @@ model FixedDate {
   createdAt    DateTime  @default(now())
 
   @@index([userId])
+}
+
+/// Someone you work with: contractor, supplier, lender, insurer, professional, city...
+model Contact {
+  id         String      @id @default(cuid())
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  company    String?
+  /// CONTRACTOR | SUPPLIER | LENDER | INSURER | PROFESSIONAL | GOVERNMENT | OTHER
+  kind       String      @default("CONTRACTOR")
+  /// e.g. plumbing, electrical, elevator, cleaning
+  trade      String?
+  phone      String?
+  email      String?
+  address    String?
+  /// RBQ licence or other number
+  licence    String?
+  notes      String?
+  workOrders WorkOrder[]
+  createdAt  DateTime    @default(now())
+
+  @@index([userId])
+}
+
+/// A maintenance request: reported, scheduled with a contractor, done, invoiced.
+model WorkOrder {
+  id            String           @id @default(cuid())
+  userId        String
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// WO-1, WO-2… per user
+  number        Int
+  buildingId    String?
+  building      Building?        @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  unit          String?
+  tenantId      String?
+  tenant        Tenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  title         String
+  description   String?
+  /// PLUMBING | ELECTRICAL | HEATING | APPLIANCE | PEST | STRUCTURE | CLEANING | ELEVATOR | OTHER
+  category      String           @default("OTHER")
+  /// URGENT | HIGH | NORMAL | LOW
+  priority      String           @default("NORMAL")
+  /// NEW | SCHEDULED | IN_PROGRESS | WAITING | DONE | CANCELLED
+  status        String           @default("NEW")
+  reportedAt    DateTime         @db.Date
+  scheduledFor  DateTime?        @db.Date
+  completedAt   DateTime?        @db.Date
+  contactId     String?
+  contact       Contact?         @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  estimateCents Int?
+  costCents     Int?
+  invoiceId     String?
+  invoice       SupplierInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  notes         String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@unique([userId, number])
+  @@index([userId, status])
+}
+
+/// A to-do.
+model Task {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  dueDate    DateTime? @db.Date
+  buildingId String?
+  building   Building? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  done       Boolean   @default(false)
+  doneAt     DateTime?
+  notes      String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, done])
 }

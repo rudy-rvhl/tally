@@ -80,6 +80,7 @@ export const supplierKey = (name: string) => nameWords(name).join(" ") || name.t
 export interface InvoiceRow {
   id: string; invoiceNo: string | null; invoiceDate: string; dueDate: string | null; description: string | null; building: string | null;
   subtotalCents: number | null; gstCents: number | null; qstCents: number | null; totalCents: number; fileName: string; state: InvoiceState;
+  hasFile: boolean; paidAt: string | null; paidMethod: string | null; paidRef: string | null;
 }
 export interface SupplierGroup {
   key: string; supplier: string; tradeName: string | null; billedTo: string | null; invoices: InvoiceRow[];
@@ -114,11 +115,12 @@ export async function listInvoices(userId: string): Promise<SupplierGroup[]> {
     const relevant = accounts.filter((a) => !payerIds.size || payerIds.has(a.id));
     const ends = relevant.flatMap((a) => [...a.imports, ...a.statements].map((p) => p.periodEnd).filter((d): d is Date => !!d)).map(day).sort();
     const coveredUntil = ends.length ? ends[ends.length - 1] : null;
-    const states = matchInvoices(list.map((i) => ({ id: i.id, supplier: i.supplier, invoiceNo: i.invoiceNo, invoiceDate: day(i.invoiceDate), dueDate: i.dueDate ? day(i.dueDate) : null, totalCents: i.totalCents, transactionId: i.transactionId })), pays, coveredUntil, today);
+    const states = matchInvoices(list.map((i) => ({ id: i.id, supplier: i.supplier, invoiceNo: i.invoiceNo, invoiceDate: day(i.invoiceDate), dueDate: i.dueDate ? day(i.dueDate) : null, totalCents: i.totalCents, transactionId: i.transactionId, paidAt: i.paidAt ? day(i.paidAt) : null })), pays, coveredUntil, today);
     const rows: InvoiceRow[] = list.map((i, n) => ({
       id: i.id, invoiceNo: i.invoiceNo, invoiceDate: day(i.invoiceDate), dueDate: i.dueDate ? day(i.dueDate) : null, description: i.description,
       building: i.buildingId ? buildings.get(i.buildingId) ?? null : null, subtotalCents: i.subtotalCents, gstCents: i.gstCents, qstCents: i.qstCents,
       totalCents: i.totalCents, fileName: i.fileName, state: states[n],
+      hasFile: !!i.sha256, paidAt: i.paidAt ? day(i.paidAt) : null, paidMethod: i.paidMethod, paidRef: i.paidRef,
     }));
     const sum = (f: (r: InvoiceRow) => number) => rows.reduce((a, r) => a + f(r), 0);
     out.push({

@@ -16,6 +16,7 @@ const KIND: Record<CalendarKind, { label: string; cls: string }> = {
   INSURANCE: { label: "Insurance", cls: "bg-sky-100 text-sky-800" }, RATE_RESET: { label: "Rate reset", cls: "bg-violet-100 text-violet-800" },
   MORTGAGE_RENEWAL: { label: "Mortgage", cls: "bg-violet-100 text-violet-800" }, RENT_NOTICE: { label: "Rent notice", cls: "bg-amber-100 text-amber-900" },
   TAL_HEARING: { label: "TAL hearing", cls: "bg-red-100 text-red-800" }, TAL_SETTLEMENT: { label: "Settlement due", cls: "bg-red-100 text-red-800" },
+  WORK_ORDER: { label: "Work order", cls: "bg-amber-50 text-amber-800" }, BILL: { label: "Bill due", cls: "bg-rose-50 text-rose-800" },
   CAPEX: { label: "Capex", cls: "bg-slate-100 text-slate-700" }, LEASE_END: { label: "Lease", cls: "bg-slate-100 text-slate-700" }, OTHER: { label: "Other", cls: "bg-slate-100 text-slate-700" },
 };
 const monthName = (iso: string) => new Date(`${iso.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString("en-CA", { month: "long", year: "numeric", timeZone: "UTC" });

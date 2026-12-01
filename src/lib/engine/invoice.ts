@@ -116,7 +116,7 @@ export function readInvoice(lines: InvoiceLine[], fileName = ""): ReadInvoice {
 }
 
 // ---------- paid or not
-export interface InvoiceForMatch { id: string; supplier: string; invoiceNo: string | null; invoiceDate: string; dueDate: string | null; totalCents: number; transactionId: string | null }
+export interface InvoiceForMatch { id: string; supplier: string; invoiceNo: string | null; invoiceDate: string; dueDate: string | null; totalCents: number; transactionId: string | null; /** Marked paid by hand (cheque, cash, card…). */ paidAt?: string | null }
 export interface PaymentForMatch { id: string; date: string; amountCents: number; description: string; merchant: string | null; account: string }
 export type InvoiceStatus = "PAID" | "PAID_TOGETHER" | "UNPAID" | "OVERDUE" | "UNKNOWN";
 export interface InvoiceState { invoiceId: string; status: InvoiceStatus; payment: PaymentForMatch | null; paidWith: number; daysToPay: number | null }
@@ -141,6 +141,8 @@ export function matchInvoices(invoices: InvoiceForMatch[], payments: PaymentForM
     if (p) used.add(p.id);
     state.set(inv.id, { invoiceId: inv.id, status: "PAID", payment: p, paidWith: 1, daysToPay: p ? days(inv.invoiceDate, p.date) : null });
   }
+  for (const inv of sorted) if (!state.has(inv.id) && inv.paidAt)
+    state.set(inv.id, { invoiceId: inv.id, status: "PAID", payment: null, paidWith: 1, daysToPay: days(inv.invoiceDate, inv.paidAt) });
   const fits = (inv: InvoiceForMatch, p: PaymentForMatch) => { const d = days(inv.invoiceDate, p.date); return d >= -7 && d <= 150; };
   // Same amount, oldest invoice first, earliest suitable payment.
   for (const inv of sorted) {

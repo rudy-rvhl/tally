@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { LayoutDashboard, ShoppingBag, Landmark, CheckCircle2, BarChart3, Upload, Calculator, Settings, FileText, Home, LineChart, CalendarCheck, FileCheck2, Building2, DoorOpen, Gavel, Hammer, CalendarDays } from "lucide-react";
+import { LayoutDashboard, ShoppingBag, Landmark, CheckCircle2, BarChart3, Upload, Calculator, Settings, FileText, Home, LineChart, CalendarCheck, FileCheck2, Building2, DoorOpen, Gavel, Hammer, CalendarDays, Sun, Wrench, Receipt, Contact, ListTodo, Briefcase } from "lucide-react";
 
 export const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard, desc: "Your finances at a glance" },
@@ -20,6 +20,16 @@ export const REPORT_PAGES = [
   { href: "/reports/payees", label: "Payee tracker", icon: CalendarCheck },
   { href: "/reports/suppliers", label: "Suppliers", icon: FileCheck2 },
 ];
+/** Operations (the daily ERP): today, work orders, bills, contacts, tasks. */
+export const OPS_PAGES = [
+  { href: "/ops", label: "Today", icon: Sun },
+  { href: "/ops/work-orders", label: "Work orders", icon: Wrench },
+  { href: "/ops/bills", label: "Bills to pay", icon: Receipt },
+  { href: "/ops/contacts", label: "Contacts", icon: Contact },
+  { href: "/ops/tasks", label: "Tasks", icon: ListTodo },
+];
+const opsActive = (path: string, href: string) => (href === "/ops" ? path === "/ops" : path === href || path.startsWith(href + "/"));
+
 /** The Portfolio pages (financing, units, TAL, capex, calendar). */
 export const PORTFOLIO_PAGES = [
   { href: "/portfolio", label: "Financing", icon: Building2 },
@@ -50,6 +60,18 @@ export function SideNav({ reviewCount, accountant }: { reviewCount: number; acco
         {REPORT_PAGES.map(({ href, label, icon: Icon }) => (
           <Link key={href} href={href} aria-current={reportActive(path, href) ? "page" : undefined}
             className={clsx("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition", reportActive(path, href) ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900")}>
+            <Icon className="h-4 w-4" /> {label}
+          </Link>
+        ))}
+      </div>
+      <Link href="/ops" aria-current={path === "/ops" ? "page" : undefined}
+        className={clsx("mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition", path.startsWith("/ops") ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900")}>
+        <Briefcase className="h-[18px] w-[18px]" /> <span className="flex-1">Operations</span>
+      </Link>
+      <div className="ml-5 flex flex-col gap-0.5 border-l border-slate-200 pl-3" aria-label="Operations">
+        {OPS_PAGES.map(({ href, label, icon: Icon }) => (
+          <Link key={href} href={href} aria-current={opsActive(path, href) ? "page" : undefined}
+            className={clsx("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition", opsActive(path, href) ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900")}>
             <Icon className="h-4 w-4" /> {label}
           </Link>
         ))}
@@ -120,6 +142,21 @@ export function PortfolioTabs() {
       {PORTFOLIO_PAGES.map(({ href, label, icon: Icon }) => (
         <Link key={href} href={href} role="tab" aria-selected={portfolioActive(path, href)}
           className={clsx("inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold", portfolioActive(path, href) ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
+          <Icon className="h-4 w-4" /> {label}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+/** Tabs at the top of the operations pages. */
+export function OpsTabs() {
+  const path = usePathname();
+  return (
+    <div className="mb-5 flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 print:hidden" role="tablist" aria-label="Operations">
+      {OPS_PAGES.map(({ href, label, icon: Icon }) => (
+        <Link key={href} href={href} role="tab" aria-selected={opsActive(path, href)}
+          className={clsx("inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold", opsActive(path, href) ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
           <Icon className="h-4 w-4" /> {label}
         </Link>
       ))}

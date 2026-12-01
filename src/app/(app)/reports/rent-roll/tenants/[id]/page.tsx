@@ -36,6 +36,7 @@ export default async function TenantPage({ params, searchParams }: { params: Pro
   return (
     <>
       <PageHeader back={<BackLink fallback="/reports/rent-roll" />} title={tenant.name}
+        actions={tenant.status === "ACTIVE" ? <Link className="btn-secondary" href={`/ops/work-orders?tenant=${tenant.id}`} data-testid="tenant-new-wo">New work order</Link> : undefined}
         subtitle={[building?.name, tenant.unit ? `unit ${tenant.unit}` : null, tenant.layout ? `${tenant.layout}${tenant.sqft ? `, ${tenant.sqft} sq ft` : ""}` : null, tenant.status === "VACANT" ? "empty unit" : `${formatMoney(tenant.rentCents, c)}/month, due on the ${tenant.dueDay}`, tenant.moveIn ? `moved in ${formatDate(tenant.moveIn)}` : null, tenant.status === "PAST" ? "moved out" : null].filter(Boolean).join(" · ")} />
       {sp.added && <div className="mb-4"><Notice tone="green">Tenant added. We looked for their rent in the statements you&apos;ve already imported; check the payments below.</Notice></div>}
       {row && (
