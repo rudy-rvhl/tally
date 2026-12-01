@@ -742,6 +742,17 @@ check(changes.length === 2 && changes.every((x) => x > 0) && /next Jul 1, 2030/.
 const release = Number(await page.locator("[data-testid=refi] tr[data-building='12 rue Principale'] [data-release]").getAttribute("data-release"));
 check(release > 10000000 && /limited by income/.test(await page.locator("[data-testid=refi] tr[data-building='12 rue Principale']").innerText()), `refinance headroom by building (${(release / 100).toFixed(0)} $ could be released)`);
 await shot("30-portfolio-financing");
+// The mortgage printed on the Desjardins statement imported earlier is on Financing by itself.
+const fromStmt = await page.locator("[data-testid=mortgages] li[data-source=statement]").innerText().catch(() => "");
+check(/Desjardins PR 1/.test(fromStmt) && /\$1,199,260\.00/.test(fromStmt) && /3\.46%/.test(fromStmt) && /renews Oct 7, 2030/.test(fromStmt) && /interest \$3,460\.00, principal \$740\.00/.test(fromStmt), `financing: mortgage read from the statement (${fromStmt.replace(/\s+/g, " ").slice(0, 160)})`);
+if (await page.locator("[data-testid=mortgages-unassigned]").count()) {
+  const un = page.locator("[data-testid=mortgages-unassigned] li").filter({ hasText: "Desjardins PR 1" });
+  await un.locator("select[name=buildingId]").selectOption({ label: "99 rue Nouvelle" });
+  await un.locator("button:has-text('Save')").click();
+  await page.waitForFunction(() => !document.querySelector("[data-testid=mortgages-unassigned]")?.textContent?.includes("Desjardins PR 1"), null, { timeout: 15000 });
+  await go(`${BASE}/portfolio`);
+}
+check(/Desjardins PR 1/.test(await page.locator("[data-testid=renewals]").innerText()) && /Oct 7, 2030/.test(await page.locator("[data-testid=renewals]").innerText()), "financing: the statement's mortgage is in the renewal countdown once its building is chosen");
 
 await go(`${BASE}/portfolio/units`);
 const emptyRow = page.locator("[data-testid=vacancy] tr[data-vacant='1']").filter({ hasText: "Unit 04" });

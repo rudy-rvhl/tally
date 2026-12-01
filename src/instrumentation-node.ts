@@ -5,7 +5,10 @@ try {
   await repairBalanceRows();
   await splitTransferPayees();
   // Re-reading statements can take a little while (OCR): in the background, so the app opens right away.
-  import("./lib/services/repair").then((m) => m.rereadMisreadStatements()).catch((e) => console.warn("LedgerIQ: statement re-read skipped:", (e as Error).message.split("\n")[0]));
+  import("./lib/services/repair").then((m) => m.rereadMisreadStatements())
+    // Then mortgages printed on statements imported before they were read (once per file).
+    .then(() => import("./lib/services/mortgageSync")).then((m) => m.readMortgagesFromStoredStatements())
+    .catch((e) => console.warn("LedgerIQ: statement re-read skipped:", (e as Error).message.split("\n")[0]));
 } catch (e) {
   // Never stop the app from starting (e.g. the database isn't reachable yet).
   console.warn("LedgerIQ: the automatic statement check was skipped:", (e as Error).message.split("\n")[0]);

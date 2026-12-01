@@ -15,6 +15,7 @@ import { utcDate } from "../dates";
 import { detectAccountType } from "../routing";
 import { isLiability } from "../classify";
 import type { AccountTypeName, ParseResult, ParsedTxn } from "../types";
+import { readLoans } from "./loans";
 
 // ---------- layout primitives
 export interface Word { page: number; x: number; x2: number; y: number; str: string }
@@ -619,6 +620,8 @@ export function parseLayout(lines: Line[], accountType: AccountTypeName, parser 
   res.closingBalanceCents = chosen?.closing ?? (sections.length <= 1 ? textClosing ?? labelled.closing : null);
   if (sections.length <= 1 && textClosing !== null) res.closingBalanceCents = textClosing;
   if (sections.length <= 1 && textOpening !== null && res.openingBalanceCents === null) res.openingBalanceCents = textOpening;
+  const loans = readLoans(lines.map((l) => l.text), period, fallbackYear);
+  if (loans.length) res.loans = loans;
   if (loanPayments.length) {
     res.loanPayments = loanPayments;
     const skipped = loanPayments.length;

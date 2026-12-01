@@ -106,7 +106,13 @@ const dueDateOf = (month: string, dueDay: number) => { const s = monthRange(mont
 /** The rent month a payment is for: up to 10 days before the due date counts for that month. */
 export const rentMonthOf = (date: Date, dueDay: number) => monthKey(new Date(date.getTime() + (10 - (Math.min(Math.max(dueDay, 1), 28) - 1)) * DAY));
 
-export function rentLedger(t: TenantLite, payments: { date: Date; amountCents: number }[], months: string[], asOf: Date, dataFrom: Date | null): TenantLedger {
+/**
+ * @param dataFrom  first day we have statements for (months before it are "no data")
+ * @param covered   when given: is the time this month's rent normally arrives (a few days before the due date
+ *                  through the grace days) covered by an imported statement of the account it's paid into?
+ *                  If not, the month is "no data", not "unpaid" — a gap between imports isn't arrears.
+ */
+export function rentLedger(t: TenantLite, payments: { date: Date; amountCents: number }[], months: string[], asOf: Date, dataFrom: Date | null, covered?: (due: Date) => boolean): TenantLedger {
   const byMonth = new Map<string, { date: Date; amountCents: number }[]>();
   for (const p of payments) {
     const k = rentMonthOf(p.date, t.dueDay);
@@ -126,6 +132,7 @@ export function rentLedger(t: TenantLite, payments: { date: Date; amountCents: n
     else if (!leased) status = paid ? "AHEAD" : "NO_LEASE";
     else if (dataFrom && end < dataFrom) status = "NO_DATA"; // before the first statement we have: unknown, not unpaid
     else if (due > asOf) status = paid >= t.rentCents ? "AHEAD" : "UPCOMING";
+    else if (covered && !covered(due) && paid < t.rentCents) status = paid > 0 ? "AHEAD" : "NO_DATA"; // no statement for that time: unknown
     else {
       dueCents = t.rentCents;
       // Full rent paid: on time if the payment that completed it arrived within the grace period.
@@ -147,3 +154,12 @@ export function rentLedger(t: TenantLite, payments: { date: Date; amountCents: n
   res.avgDaysLate = lateness.length ? Math.round(lateness.reduce((a, b) => a + b, 0) / lateness.length) : null;
   return res;
 }
+
+/** Is every day from `from` to `to` inside one of the periods (inclusive, by day)? */
+export function periodsCover(periods: { start: Date; end: Date }[], from: Date, to: Date): boolean {
+  for (let t = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()); t <= to.getTime(); t += DAY)
+    if (!periods.some((p) => p.start.getTime() <= t && t <= p.end.getTime() + DAY - 1)) return false;
+  return true;
+}
+/** The days rent for a due date normally arrives: from 5 days before to the end of the grace period. */
+export const rentWindow = (due: Date) => ({ from: new Date(due.getTime() - 5 * DAY), to: new Date(due.getTime() + GRACE_DAYS * DAY) });

@@ -290,6 +290,11 @@ export async function commitImport(input: CommitInput): Promise<CommitResult> {
   const transfersLinked = await linkTransfers(userId);
   if (result.statementId) await evaluateStatement(userId, result.statementId);
   log("info", "import.commit", { userId, accountId, imported: result.imported, skippedDuplicates, flagged: result.flagged, transfersLinked });
+  // Mortgages printed on the statement: create or update them on Portfolio → Financing.
+  if (parsed.loans?.length) {
+    const { syncMortgages } = await import("./mortgageSync");
+    await syncMortgages(userId, accountId, parsed.loans).catch(() => undefined);
+  }
   return { ...result, skippedDuplicates, skippedByUser, transfersLinked };
 }
 

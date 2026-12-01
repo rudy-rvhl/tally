@@ -6,7 +6,7 @@ import { PortfolioTabs } from "@/components/Nav";
 import { ActionForm } from "@/components/ActionForm";
 import { loadFinancing } from "@/lib/services/portfolio";
 import { formatMoney } from "@/lib/engine/money";
-import { deleteMortgageAction, saveBuildingFinanceAction, saveMortgageAction, savePortfolioSettingsAction } from "@/app/portfolio-actions";
+import { assignMortgageBuildingAction, deleteMortgageAction, readMortgagesNowAction, saveBuildingFinanceAction, saveMortgageAction, savePortfolioSettingsAction } from "@/app/portfolio-actions";
 
 export const metadata = { title: "Financing" };
 
@@ -19,7 +19,7 @@ export default async function FinancingPage() {
   const user = await requireUser();
   const c = user.baseCurrency;
   const m = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatMoney(v, c));
-  const { settings: s, rows, blended, mortgagesRaw } = await loadFinancing(user);
+  const { settings: s, rows, blended, mortgagesRaw, unassigned } = await loadFinancing(user);
   const minDcr = s.minDcr;
   const weak = rows.filter((r) => r.dcr !== null && r.dcr < minDcr);
   const allMortgages = rows.flatMap((r) => r.mortgages.map((x) => ({ ...x, building: r.name, noiCents: r.noiCents, dcrNow: r.dcr, dcrAtRenewal: r.dcrAtRenewal })));
@@ -45,6 +45,24 @@ export default async function FinancingPage() {
 
       {!rows.length ? <Notice tone="amber">No building yet. Add your buildings under Settings → Organize, then come back to enter their mortgages.</Notice> : (
         <>
+          {unassigned.length > 0 && (
+            <Card className="mb-6 border-amber-300" title="Mortgages found in your statements: which building?" data-testid="mortgages-unassigned"
+              subtitle="These loans are on a company account that serves several buildings. Say which building each one is on to include it in that building's DCR and refinance headroom.">
+              <ul className="divide-y divide-slate-100 text-sm">
+                {unassigned.map((x) => (
+                  <li key={x.id} className="flex flex-wrap items-end justify-between gap-3 py-2">
+                    <div><strong>{x.lender}</strong>{x.loanName ? <span className="text-slate-500"> · {x.loanName}</span> : null}
+                      <div className="text-slate-600">{m(x.balanceTodayCents)} owed · {pct(x.rateBps)}% · {m(x.paymentCents)} a month · renews {fmt(x.maturityDate)}</div></div>
+                    <ActionForm action={assignMortgageBuildingAction} className="flex items-end gap-2">
+                      <input type="hidden" name="id" value={x.id} />
+                      <select name="buildingId" className="input" aria-label="Building" defaultValue=""><option value="">Choose the building…</option>{rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+                      <button className="btn-primary btn-sm">Save</button>
+                    </ActionForm>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Card className="mb-6" padded={false} title="Debt coverage by building" data-testid="dcr-table"
             subtitle={`Net operating income ÷ mortgage payments. Below ${minDcr.toFixed(2)} is flagged red: a lender would see a problem there, even if the portfolio as a whole looks fine.`}>
             {weak.length > 0 && <div className="flex items-start gap-2 border-b border-red-100 bg-red-50 px-5 py-3 text-sm text-red-800" data-testid="dcr-weak"><AlertTriangle className="mt-0.5 h-4 w-4" /><span><strong>{weak.map((w) => w.name).join(", ")}</strong> {weak.length === 1 ? "is" : "are"} below {minDcr.toFixed(2)}.{blended.dcr !== null && blended.dcr >= minDcr ? ` The blended ${blended.dcr.toFixed(2)} hides ${weak.length === 1 ? "it" : "them"}.` : ""}</span></div>}
@@ -139,12 +157,19 @@ export default async function FinancingPage() {
             </div>
           </Card>
 
-          <Card title="Mortgages" subtitle="Balance and payment roll forward from the date you enter. Leave the payment empty to have it worked out (compounded semi-annually)." data-testid="mortgages">
+          <Card title="Mortgages" data-testid="mortgages"
+            subtitle="Read from your bank statements (balance, payment, rate and term end are updated by each newer statement), or entered by hand. Balances roll forward from their date; payments use semi-annual compounding."
+            action={<ActionForm action={readMortgagesNowAction}><button className="btn-secondary btn-sm">Look for mortgages in my statements</button></ActionForm>}>
             <ul className="mb-4 divide-y divide-slate-100 text-sm">
               {mortgagesRaw.map((x) => (
-                <li key={x.id} className="py-2">
+                <li key={x.id} className="py-2" data-source={x.sourceKey ? "statement" : "manual"}>
                   <details>
-                    <summary className="cursor-pointer"><strong>{rows.find((r) => r.id === x.buildingId)?.name}</strong> · {x.lender} · {formatMoney(x.balanceCents, c)} on {fmt(x.balanceAsOf.toISOString().slice(0, 10))} · {pct(x.rateBps)}% · renews {fmt(x.maturityDate.toISOString().slice(0, 10))}</summary>
+                    <summary className="cursor-pointer"><strong>{rows.find((r) => r.id === x.buildingId)?.name ?? "Building not chosen"}</strong> · {x.lender}{x.loanName ? ` (${x.loanName.toLowerCase()})` : ""} · {formatMoney(x.balanceCents, c)} on {fmt(x.balanceAsOf.toISOString().slice(0, 10))} · {pct(x.rateBps)}% · renews {fmt(x.maturityDate.toISOString().slice(0, 10))}
+                      <div className="ml-4 text-xs text-slate-500">
+                        {x.sourceKey ? <>From your statements{x.lastPaymentDate ? `: last payment ${fmt(x.lastPaymentDate.toISOString().slice(0, 10))}` : ""}{x.paymentCents ? ` ${formatMoney(x.paymentCents, c)}` : ""}{x.lastInterestCents !== null && x.lastPrincipalCents !== null ? ` (interest ${formatMoney(x.lastInterestCents, c)}, principal ${formatMoney(x.lastPrincipalCents, c)})` : ""}. </> : "Entered by hand. "}
+                        Amortization left {(x.amortizationMonths / 12).toFixed(1)} years{x.amortizationDerived ? " (worked out from the payment; correct it if your lender says otherwise)" : ""}.
+                      </div>
+                    </summary>
                     <MortgageForm rows={rows} x={x} />
                     <ActionForm action={deleteMortgageAction} className="mt-1"><input type="hidden" name="id" value={x.id} /><button className="btn-ghost btn-sm text-red-700">Remove this mortgage</button></ActionForm>
                   </details>

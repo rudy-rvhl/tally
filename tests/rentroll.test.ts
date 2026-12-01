@@ -70,3 +70,21 @@ describe("rent ledger", () => {
     expect(rentMonthOf(d("2026-10-10"), 15)).toBe("2026-10");
   });
 });
+
+import { periodsCover, rentLedger as ledgerWithCoverage, rentWindow } from "@/lib/engine/rentroll";
+describe("arrears only where statements exist", () => {
+  const dd = (s: string) => new Date(`${s}T00:00:00Z`);
+  const t = { id: "t", name: "A", matchText: null, rentCents: 100000, dueDay: 1, leaseStart: dd("2025-07-01"), leaseEnd: null, status: "ACTIVE" as const, accountId: "acc", buildingId: null };
+  const months = ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+  // Statements for July and October only (a gap in Aug–Sep, nothing for November yet).
+  const periods = [{ start: dd("2026-06-26"), end: dd("2026-07-31") }, { start: dd("2026-09-25"), end: dd("2026-10-31") }];
+  it("a gap between imports, and months after the last one, aren't arrears", () => {
+    const l = ledgerWithCoverage(t as never, [{ date: dd("2026-07-01"), amountCents: 100000 }], months, dd("2026-11-20"), dd("2026-06-26"), (due) => { const w = rentWindow(due); return periodsCover(periods, w.from, w.to); });
+    expect(l.months.map((m) => m.status)).toEqual(["PAID", "NO_DATA", "NO_DATA", "UNPAID", "NO_DATA"]);
+    expect(l.balanceCents).toBe(100000);
+  });
+  it("coverage is checked day by day", () => {
+    expect(periodsCover(periods, dd("2026-07-01"), dd("2026-07-06"))).toBe(true);
+    expect(periodsCover(periods, dd("2026-07-28"), dd("2026-08-06"))).toBe(false);
+  });
+});

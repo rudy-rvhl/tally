@@ -154,3 +154,16 @@ export function nextYearly(date: Date, today: Date): Date {
   return d;
 }
 export { at as dateOf, iso as isoOf };
+
+/**
+ * Amortization left (months) for a balance, rate and payment — banks like Desjardins print the payment
+ * but not the amortization. Null when the payment doesn't cover the interest.
+ */
+export function amortizationFromPayment(balanceCents: number, rateBps: number, paymentCents: number, perYear = 12): number | null {
+  const i = periodRate(rateBps, perYear);
+  if (paymentCents <= 0 || balanceCents <= 0) return null;
+  if (i === 0) return Math.ceil(balanceCents / paymentCents);
+  const x = 1 - (i * balanceCents) / paymentCents;
+  if (x <= 0) return null;
+  return Math.round((-Math.log(x) / Math.log(1 + i)) * (12 / perYear));
+}

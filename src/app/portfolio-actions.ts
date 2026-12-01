@@ -63,7 +63,8 @@ export async function saveMortgageAction(_: ActionState, f: FormData): Promise<A
   if (id) {
     const m = await prisma.mortgage.findFirst({ where: { id, userId: u.id } });
     if (!m) return { error: "Mortgage not found." };
-    await prisma.mortgage.update({ where: { id }, data });
+    // Changing the amortization yourself: it's yours from now on (statements won't replace it).
+    await prisma.mortgage.update({ where: { id }, data: { ...data, ...(Math.abs(m.amortizationMonths - data.amortizationMonths) > 1 ? { amortizationDerived: false } : {}) } });
   } else await prisma.mortgage.create({ data: { userId: u.id, ...data } });
   await audit(prisma, u.id, "Mortgage", id || "new", id ? "mortgage.update" : "mortgage.create", undefined, data);
   refresh();
@@ -241,4 +242,26 @@ export async function deleteFixedDateAction(_: ActionState, f: FormData): Promis
   await prisma.fixedDate.deleteMany({ where: { id: str(f, "id"), userId: u.id } });
   refresh();
   return ok("Removed.");
+}
+
+/** Which building a mortgage read from a statement is on. */
+export async function assignMortgageBuildingAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const m = await prisma.mortgage.findFirst({ where: { id: str(f, "id"), userId: u.id } });
+  const b = await ownBuilding(u.id, str(f, "buildingId"));
+  if (!m) return { error: "Mortgage not found." };
+  if (!b) return { error: "Choose the building." };
+  await prisma.mortgage.update({ where: { id: m.id }, data: { buildingId: b.id } });
+  await audit(prisma, u.id, "Mortgage", m.id, "mortgage.building", { buildingId: m.buildingId }, { buildingId: b.id });
+  refresh();
+  return ok(`${m.lender} is on ${b.name}.`);
+}
+
+/** Read the loan sections of the statements already imported (each file once). */
+export async function readMortgagesNowAction(_: ActionState, _f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const { readMortgagesFromStoredStatements } = await import("@/lib/services/mortgageSync");
+  const r = await readMortgagesFromStoredStatements(u.id);
+  refresh();
+  return ok(r.created || r.updated ? `${r.created} mortgage${r.created === 1 ? "" : "s"} found, ${r.updated} updated, from ${r.statements} statement${r.statements === 1 ? "" : "s"}.` : "No new mortgage information in your imported statements. Statements you import from now on are read automatically.");
 }

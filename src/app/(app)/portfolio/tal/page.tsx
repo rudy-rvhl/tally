@@ -49,14 +49,16 @@ export default async function TalPage() {
   const m = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatMoney(v, c));
   const d = await loadArrears(user);
   const open = d.files.filter((f) => f.status === "OPEN");
-  const owed = d.arrears.reduce((a, r) => a + Math.max(r.owedCents, r.reportedCents ?? 0), 0);
+  // Your bank statements decide; the rent roll report's figure is shown apart (it only knows payments recorded in your rent software).
+  const owed = d.arrears.reduce((a, r) => a + r.owedCents, 0);
+  const reported = d.arrears.reduce((a, r) => a + (r.reportedCents ?? 0), 0);
   return (
     <>
       <PortfolioTabs />
       <PageHeader title="Arrears & TAL" subtitle="Who owes what, and every Tribunal administratif du logement file with its hearing and settlement deadlines." />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Owed by tenants" value={m(owed)} tone={owed ? "bad" : "good"} />
-        <Stat label="Tenants behind" value={d.arrears.length} />
+        <Stat label="Owed by tenants (your bank)" value={m(owed)} tone={owed ? "bad" : "good"} hint="rent due in months your statements cover, minus rent found" />
+        <Stat label="Your rent roll report says" value={m(reported)} hint="only knows payments recorded in your rent software" />
         <Stat label="Open TAL files" value={open.length} />
         <Stat label="Settlement payments late" value={d.files.filter((f) => f.overdue).length} tone={d.files.some((f) => f.overdue) ? "bad" : "neutral"} />
       </div>
@@ -86,7 +88,7 @@ export default async function TalPage() {
       </Card>
 
       <Card padded={false} title="Arrears by tenant" data-testid="arrears"
-        subtitle="From the rent found in your bank statements, and the balance on your last rent roll report. Open a TAL file straight from a tenant.">
+        subtitle="“Owes (bank)” counts only months your imported statements cover, for the account the rent goes into; a month with no statement isn't counted as unpaid. “Owes (rent roll)” is what your rent software reported. Open a TAL file straight from a tenant.">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">

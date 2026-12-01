@@ -7,7 +7,7 @@ import type { User } from "@prisma/client";
 import { prisma } from "../db";
 import { addMonths, formatDate, monthKey, monthLabel, monthRange } from "../engine/dates";
 import { formatMoney } from "../engine/money";
-import { matchDeposits, rentLedger, type Deposit, type TenantLedger, type TenantLite } from "../engine/rentroll";
+import { matchDeposits, periodsCover, rentLedger, rentWindow, type Deposit, type TenantLedger, type TenantLite } from "../engine/rentroll";
 import { resolveScope, type ResolvedScope } from "../scope";
 
 const DAY = 86400000;
@@ -84,6 +84,18 @@ export async function loadRentRoll(user: Pick<User, "id" | "baseCurrency">, mont
   const firsts = await prisma.transaction.groupBy({ by: ["accountId"], where: { userId: user.id }, _min: { date: true } });
   const firstOf = new Map(firsts.map((f) => [f.accountId, f._min.date]));
   const accountsByBuilding = await prisma.account.findMany({ where: { userId: user.id }, select: { id: true, buildingId: true, companyId: true, name: true } });
+  // What each account's imports cover (statement periods, else the first and last transaction of the import).
+  const [batches, spans] = await Promise.all([
+    prisma.importBatch.findMany({ where: { userId: user.id }, select: { id: true, accountId: true, periodStart: true, periodEnd: true } }),
+    prisma.transaction.groupBy({ by: ["importBatchId"], where: { userId: user.id, importBatchId: { not: null } }, _min: { date: true }, _max: { date: true } }),
+  ]);
+  const span = new Map(spans.map((x) => [x.importBatchId!, x]));
+  const periodsOf = new Map<string, { start: Date; end: Date }[]>();
+  for (const b of batches) {
+    const sp = span.get(b.id);
+    const start = b.periodStart ?? sp?._min.date ?? null, end = b.periodEnd ?? sp?._max.date ?? null;
+    if (start && end) periodsOf.set(b.accountId, [...(periodsOf.get(b.accountId) ?? []), { start, end }]);
+  }
 
   const rows: TenantRow[] = tenants.map((t) => {
     const pays = deposits.filter((d) => d.tenantId === t.id).map((d) => ({ date: d.date, amountCents: d.amountCents }));
@@ -92,7 +104,11 @@ export async function loadRentRoll(user: Pick<User, "id" | "baseCurrency">, mont
     // Not tracked until we know where this tenant's rent goes (an account, or at least one matched deposit).
     const tracked = !!t.accountId || pays.length > 0;
     const dataFrom = !tracked ? new Date(8.64e15) : starts.length ? new Date(Math.min(...starts.map((s) => s.getTime()))) : null;
-    const ledger = rentLedger(forEngine(t), pays, months, asOf, dataFrom);
+    // The accounts this tenant's rent goes into: the one set on the tenant, else where their payments were found.
+    const rentAccounts = t.accountId ? [t.accountId] : [...new Set(deposits.filter((d) => d.tenantId === t.id).map((d) => d.accountId))];
+    const periods = rentAccounts.flatMap((id) => periodsOf.get(id) ?? []);
+    const covered = (due: Date) => { const w = rentWindow(due); return periodsCover(periods, w.from, w.to); };
+    const ledger = rentLedger(forEngine(t), pays, months, asOf, dataFrom, covered);
     return { tenant: t as unknown as TenantRow["tenant"], building: t.buildingId ? buildingName.get(t.buildingId) ?? null : null, ledger, thisMonth: ledger.months.find((m) => m.month === month), account: t.account?.name ?? null };
   });
 

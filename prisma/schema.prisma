@@ -690,8 +690,9 @@ model Mortgage {
   id                 String   @id @default(cuid())
   userId             String
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  buildingId         String
-  building           Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  /// Empty until you say which building a mortgage read from a statement is on.
+  buildingId         String?
+  building           Building? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
   lender             String
   balanceCents       Int
   balanceAsOf        DateTime @db.Date
@@ -705,8 +706,18 @@ model Mortgage {
   /// End of the term (renewal date).
   maturityDate       DateTime @db.Date
   notes              String?
+  /// Read from your statements: the account and loan number ("PR 1"), updated by each newer statement.
+  sourceKey          String?
+  accountId          String?
+  loanName           String?
+  lastInterestCents  Int?
+  lastPrincipalCents Int?
+  lastPaymentDate    DateTime? @db.Date
+  /// True when the amortization was worked out from the payment (Desjardins doesn't print it).
+  amortizationDerived Boolean @default(false)
   createdAt          DateTime @default(now())
 
+  @@unique([userId, sourceKey])
   @@index([userId])
 }
 

@@ -38,6 +38,8 @@ export interface ParseResult {
   transactions: ParsedTxn[];
   /** File-level notes ("We assumed amounts are from the cardholder's perspective"). */
   notes: string[];
+  /** Loans and mortgages printed on the statement (balance, payment, rate, term end). */
+  loans?: LoanFact[];
   /** Columns detected for CSV/XLSX so the user can correct the mapping. */
   mapping?: ColumnMapping;
   headers?: string[];
@@ -80,4 +82,21 @@ export interface AnalyticTxn {
   companyId?: string | null;
   /** Tenant whose rent this is (rent roll). */
   tenantId?: string | null;
+}
+
+/** A loan or mortgage as printed on a bank statement (e.g. Desjardins "PR 1 PRÊT HYPOTHÉCAIRE"). */
+export interface LoanFact {
+  /** Loan number on the statement, e.g. "PR 1". */
+  key: string;
+  name: string;
+  openingCents: number | null;
+  balanceCents: number;
+  /** Date of that balance (last payment on the statement, else the statement's end). */
+  balanceDate: Date;
+  paymentCents: number | null;
+  interestCents: number | null;
+  principalCents: number | null;
+  paymentDate: Date | null;
+  maturityDate: Date | null;
+  rateBps: number | null;
 }

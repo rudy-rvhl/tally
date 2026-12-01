@@ -49,7 +49,7 @@ export async function loadFinancing(user: Pick<User, "id" | "baseCurrency">) {
   const from = new Date(Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth(), now.getUTCDate() + 1));
   const [facts, mortgages, { txns }] = await Promise.all([
     prisma.building.findMany({ where: { id: { in: ids } }, select: { id: true, marketValueCents: true, valueAsOf: true, noiOverrideCents: true } }),
-    prisma.mortgage.findMany({ where: { userId: user.id, buildingId: { in: ids } }, orderBy: { maturityDate: "asc" } }),
+    prisma.mortgage.findMany({ where: { userId: user.id, OR: [{ buildingId: { in: ids } }, { buildingId: null }] }, orderBy: { maturityDate: "asc" } }),
     loadAnalytic(user, { from: iso(from), to: iso(now) }),
   ]);
   const fact = new Map(facts.map((f) => [f.id, f]));
@@ -82,6 +82,8 @@ export async function loadFinancing(user: Pick<User, "id" | "baseCurrency">) {
     settings, rows, mortgagesRaw: mortgages,
     blended: { noiCents: total((r) => r.noiCents), debtCents: total((r) => r.debtServiceCents), dcr: dcr(total((r) => r.noiCents), total((r) => r.debtServiceCents)) },
     nextMaturity: mortgages[0]?.maturityDate ? iso(mortgages[0].maturityDate) : null,
+    /** Read from a statement, building not chosen yet (a company-wide account with several buildings). */
+    unassigned: mortgages.filter((m) => !m.buildingId).map((m) => ({ ...mortgageView(m, now, settings.fiveYearRateBps), loanName: m.loanName })),
   };
 }
 
@@ -218,7 +220,7 @@ export async function loadCalendar(user: Pick<User, "id" | "baseCurrency">, mont
   const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthsAhead, now.getUTCDate()));
   const [fixed, mortgages, talFiles, capex, units] = await Promise.all([
     prisma.fixedDate.findMany({ where: { userId: user.id, OR: [{ buildingId: { in: [...name.keys()] } }, { buildingId: null }] } }),
-    prisma.mortgage.findMany({ where: { userId: user.id, buildingId: { in: [...name.keys()] } } }),
+    prisma.mortgage.findMany({ where: { userId: user.id, OR: [{ buildingId: { in: [...name.keys()] } }, { buildingId: null }] } }),
     prisma.talFile.findMany({ where: { userId: user.id, status: "OPEN" } }),
     prisma.capexItem.findMany({ where: { userId: user.id, buildingId: { in: [...name.keys()] }, status: { in: ["PLANNED", "IN_PROGRESS"] }, plannedFor: { not: null } } }),
     loadUnits(user),
@@ -232,9 +234,9 @@ export async function loadCalendar(user: Pick<User, "id" | "baseCurrency">, mont
   }
   for (const m of mortgages) {
     // The renewal itself, and a reminder 4 months before to shop the rate.
-    items.push({ date: iso(m.maturityDate), kind: "MORTGAGE_RENEWAL", title: `${m.lender} mortgage renews (${(m.rateBps / 100).toFixed(2)}% now)`, building: name.get(m.buildingId) ?? null, amountCents: null, href: "/portfolio" });
+    items.push({ date: iso(m.maturityDate), kind: "MORTGAGE_RENEWAL", title: `${m.lender} mortgage renews (${(m.rateBps / 100).toFixed(2)}% now)`, building: m.buildingId ? name.get(m.buildingId) ?? null : null, amountCents: null, href: "/portfolio" });
     const shop = new Date(Date.UTC(m.maturityDate.getUTCFullYear(), m.maturityDate.getUTCMonth() - 4, m.maturityDate.getUTCDate()));
-    items.push({ date: iso(shop), kind: "MORTGAGE_RENEWAL", title: `Start shopping the ${m.lender} renewal (4 months before)`, building: name.get(m.buildingId) ?? null, amountCents: null, href: "/portfolio" });
+    items.push({ date: iso(shop), kind: "MORTGAGE_RENEWAL", title: `Start shopping the ${m.lender} renewal (4 months before)`, building: m.buildingId ? name.get(m.buildingId) ?? null : null, amountCents: null, href: "/portfolio" });
   }
   for (const i of units.increases) if (i.window && i.status !== "SENT") {
     items.push({ date: i.window.opens, kind: "RENT_NOTICE", title: `Rent increase notice can go out: ${i.building} ${i.unit} (${i.tenant})`, building: i.building, amountCents: i.increaseCents, href: "/portfolio/units" });
