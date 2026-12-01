@@ -6,6 +6,7 @@
  * LEDGERIQ_LOCAL_ONLY (in .env) — default "true": nothing leaves this computer.
  * Set it to "false" only to use bank connections (Plaid) or AI help (Anthropic); then only their
  * servers are allowed, and only when their keys are set.
+ * Connecting your website's inbox (npm run connect-website) allows imap.gmail.com, and only that.
  */
 const fs = require("node:fs");
 const net = require("node:net");
@@ -28,6 +29,9 @@ if (!localOnly) {
   if (env.PLAID_CLIENT_ID) for (const h of ["sandbox.plaid.com", "production.plaid.com"]) allowed.add(h);
   if (env.ANTHROPIC_API_KEY) allowed.add("api.anthropic.com");
 }
+// Website maintenance requests (npm run connect-website): reading your own Gmail inbox, and nothing else.
+// Allowed even in local-only mode, because you turned it on by connecting it.
+if (env.WEBSITE_INTAKE_IMAP_PASSWORD) allowed.add((env.WEBSITE_INTAKE_IMAP_HOST || "imap.gmail.com").toLowerCase());
 const logOnly = env.LEDGERIQ_NETGUARD === "log"; // diagnostics: record instead of block
 const seen = new Set();
 

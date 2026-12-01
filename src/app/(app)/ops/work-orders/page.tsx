@@ -9,7 +9,8 @@ import { ActionForm } from "@/components/ActionForm";
 import { listWorkOrders } from "@/lib/services/ops";
 import { formatMoney } from "@/lib/engine/money";
 import { WO_CATEGORY, WO_PRIORITY, WO_STATUS, woLabel } from "@/lib/engine/ops";
-import { deleteWorkOrderAction, saveWorkOrderAction, setWorkOrderStatusAction } from "@/app/ops-actions";
+import { checkWebsiteNowAction, deleteWorkOrderAction, saveWorkOrderAction, setWebsiteIntakeAction, setWorkOrderStatusAction } from "@/app/ops-actions";
+import { intakeConfigured, intakeInbox } from "@/lib/services/intake";
 
 export const metadata = { title: "Work orders" };
 
@@ -55,6 +56,8 @@ export default async function WorkOrdersPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const show = sp.show === "all" ? "all" : "open";
   const { rows, buildings, stats } = await listWorkOrders(user, { show, building: sp.building || undefined });
+  const intake = await prisma.portfolioSettings.findUnique({ where: { userId: user.id }, select: { websiteIntake: true, websiteLastPullAt: true, websiteLastError: true } });
+  const connected = intakeConfigured();
   const [tenants, contacts, invoices] = await Promise.all([
     prisma.tenant.findMany({ where: { userId: user.id, status: "ACTIVE", buildingId: { in: buildings.map((b) => b.id) } }, select: { id: true, name: true, unit: true, building: { select: { name: true } } }, orderBy: [{ buildingId: "asc" }, { unit: "asc" }] }),
     prisma.contact.findMany({ where: { userId: user.id }, select: { id: true, name: true, company: true, trade: true }, orderBy: { name: "asc" } }),
@@ -76,6 +79,21 @@ export default async function WorkOrdersPage({ searchParams }: { searchParams: P
         <Stat label="Spent on repairs this year" value={m(stats.spentThisYear.reduce((a, [, v]) => a + v, 0))} hint={stats.spentThisYear.slice(0, 2).map(([b, v]) => `${b} ${m(v)}`).join(" · ")} />
       </div>
 
+      <Card className="mb-6" title="Requests from your website" data-testid="wo-website"
+        subtitle={connected ? `Read from ${intakeInbox()}, where the website sends them. Each one becomes a work order here, with the tenant's contact, access times and photos.` : undefined}>
+        {!connected ? (
+          <p className="text-sm text-slate-600">Not connected yet. In the LedgerIQ folder on this computer, run <code className="rounded bg-slate-100 px-1">npm run connect-website</code> and enter the Gmail app password of the website&apos;s inbox ({intakeInbox()}), then restart LedgerIQ. The website itself isn&apos;t changed.</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <ActionForm action={setWebsiteIntakeAction}><input type="hidden" name="on" value={intake?.websiteIntake ? "0" : "1"} />
+              <button className={intake?.websiteIntake ? "btn-secondary btn-sm" : "btn-primary btn-sm"}>{intake?.websiteIntake ? "Stop receiving them in this account" : "Receive the website's requests in this account"}</button></ActionForm>
+            {intake?.websiteIntake && <ActionForm action={checkWebsiteNowAction}><button className="btn-secondary btn-sm">Check the website now</button></ActionForm>}
+            <span className="text-slate-500" data-testid="wo-website-status">{intake?.websiteIntake ? `On · checked every 5 minutes${intake.websiteLastPullAt ? ` · last ${intake.websiteLastPullAt.toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" })}` : ""}` : "Off for this account"}</span>
+            {intake?.websiteLastError && <span className="text-red-700">{intake.websiteLastError}</span>}
+          </div>
+        )}
+      </Card>
+
       <Card className="mb-6" title="New work order" data-testid="wo-new">
         {!contacts.length && <p className="mb-2 text-sm text-slate-500">Tip: add your contractors under <Link className="text-brand-700 underline" href="/ops/contacts">Contacts</Link> to assign them here.</p>}
         <WorkOrderForm l={l} preset={{ tenantId: sp.tenant }} />
@@ -93,6 +111,14 @@ export default async function WorkOrdersPage({ searchParams }: { searchParams: P
                 <div>
                   <div className="font-medium"><span className="text-slate-500">{woLabel(w.number)}</span> {w.title}</div>
                   <div className="text-sm text-slate-600">{w.building?.name ?? "No building"}{w.unit ? ` · ${w.unit}` : ""} · {WO_CATEGORY[w.category as keyof typeof WO_CATEGORY] ?? w.category} · reported {fmt(w.reportedAt)}{w.open ? ` · ${w.days} day${w.days === 1 ? "" : "s"} open` : w.completedAt ? ` · done ${fmt(w.completedAt)}` : ""}</div>
+                  {w.source === "WEBSITE" && (
+                    <div className="mt-1 rounded-lg bg-sky-50 px-2 py-1 text-xs text-sky-900" data-testid="wo-from-website">
+                      <strong>From the website</strong>{w.externalRef ? ` · ${w.externalRef}` : ""} · {w.reporterName}{w.reporterPhone ? <> · <a className="underline" href={`tel:${w.reporterPhone.replace(/[^\d+]/g, "")}`}>{w.reporterPhone}</a></> : null}{w.reporterEmail ? <> · <a className="underline" href={`mailto:${w.reporterEmail}`}>{w.reporterEmail}</a></> : null}
+                      {w.permissionToEnter !== null && <> · {w.permissionToEnter ? "may enter if absent" : "tenant must be present"}</>}{w.accessTimes ? ` · ${w.accessTimes}` : ""}
+                      {w.description && <div className="mt-0.5 whitespace-pre-wrap text-slate-700">{w.description}</div>}
+                      {w.files.length > 0 && <div className="mt-1 flex flex-wrap gap-2">{w.files.map((f) => <a key={f.id} className="underline" href={`/api/work-orders/files/${f.id}`} target="_blank" rel="noreferrer">{f.mimeType.startsWith("image/") ? "📷 " : ""}{f.fileName}</a>)}</div>}
+                    </div>
+                  )}
                   <div className="mt-0.5 flex flex-wrap gap-x-4 text-xs text-slate-500">
                     {w.tenant && <span>Tenant: <Link className="hover:text-brand-700" href={`/reports/rent-roll/tenants/${w.tenant.id}`}>{w.tenant.name}</Link>{w.tenant.phone ? <> · <Phone className="inline h-3 w-3" /> {w.tenant.phone}</> : null}</span>}
                     {w.contact ? <span>Contractor: {w.contact.name}{w.contact.phone ? <> · <Phone className="inline h-3 w-3" /> {w.contact.phone}</> : null}</span> : <span className="text-amber-700">No contractor yet</span>}

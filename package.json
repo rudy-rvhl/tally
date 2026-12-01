@@ -19,7 +19,8 @@
     "reset-password": "CHECKPOINT_DISABLE=1 prisma generate > /dev/null && CHECKPOINT_DISABLE=1 prisma migrate deploy > /dev/null && node --require ./scripts/netguard.cjs scripts/reset-password.mjs",
     "predev": "node scripts/ensure-env.mjs && CHECKPOINT_DISABLE=1 prisma generate && CHECKPOINT_DISABLE=1 prisma migrate deploy",
     "prestart": "node scripts/ensure-env.mjs && CHECKPOINT_DISABLE=1 prisma migrate deploy",
-    "prebuild": "CHECKPOINT_DISABLE=1 prisma generate"
+    "prebuild": "CHECKPOINT_DISABLE=1 prisma generate",
+    "connect-website": "node scripts/connect-website.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -33,9 +34,13 @@
     "bcryptjs": "^3.0.2",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
+    "imapflow": "^1.0.171",
+    "jszip": "^3.10.1",
     "lucide-react": "^0.544.0",
+    "mailparser": "^3.7.2",
     "next": "15.5.29",
     "papaparse": "^5.5.3",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.296",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -45,6 +50,8 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@types/imapflow": "^1.0.22",
+    "@types/mailparser": "^3.4.5",
     "@types/node": "^22.18.0",
     "@types/papaparse": "^5.3.16",
     "@types/react": "^19.1.12",

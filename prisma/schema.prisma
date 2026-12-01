@@ -168,6 +168,11 @@ model Company {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Legal name printed on exported books, e.g. "Example Holdings Inc."
   name      String
+  /// Shown as the landlord on rent increase notices.
+  address   String?
+  phone     String?
+  /// Who signs for the company (« Nom du locateur ou du mandataire »).
+  signatory String?
   createdAt DateTime @default(now())
 
   buildings Building[]
@@ -729,11 +734,17 @@ model PortfolioSettings {
   fiveYearRateBps   Int?
   /// This year's TAL rent increase guideline (basis points).
   talGuidelineBps   Int?
+  /// The year that percentage was entered (the TAL publishes a new one each January).
+  talGuidelineYear  Int?
   /// Lender's maximum loan-to-value for a refinance (basis points), and minimum debt coverage (×100).
   maxLtvBps         Int     @default(7500)
   minDcrX100        Int     @default(110)
   /// Amortization used to size a new loan, in years.
   qualifyingAmortYears Int  @default(25)
+  /// Maintenance requests from your website go into work orders for this account.
+  websiteIntake     Boolean @default(false)
+  websiteLastPullAt DateTime?
+  websiteLastError  String?
   updatedAt         DateTime @updatedAt
 }
 
@@ -749,10 +760,25 @@ model RentIncrease {
   currentRentCents  Int
   proposedRentCents Int
   noticeSentAt      DateTime? @db.Date
-  /// PENDING | ACCEPTED | REFUSED (tenant answers within a month; no answer = accepted)
+  /// PENDING | ACCEPTED | REFUSED | LEAVING (tenant answers within a month; no answer = accepted)
   response          String   @default("PENDING")
   notes             String?
-  createdAt         DateTime @default(now())
+  /// DRAFT (prepared, to vet) | APPROVED (vetted, ready to send) | SENT | ANSWERED | WITHDRAWN
+  status            String   @default("DRAFT")
+  /// AGENT when the notice agent prepared it, YOU when entered by hand.
+  preparedBy        String   @default("YOU")
+  /// The TAL percentage it was prepared with (basis points), and whether you changed the amount.
+  guidelineBps      Int?
+  edited            Boolean  @default(false)
+  renewalStart      DateTime? @db.Date
+  renewalEnd        DateTime? @db.Date
+  otherChanges      String?
+  approvedAt        DateTime?
+  /// Pronotif, registered mail, in hand…
+  sentVia           String?
+  proofRef          String?
+  responseAt        DateTime? @db.Date
+  updatedAt         DateTime @default(now()) @updatedAt
 
   @@unique([tenantId, leaseEnd])
 }
@@ -919,10 +945,21 @@ model WorkOrder {
   invoiceId     String?
   invoice       SupplierInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   notes         String?
+  /// WEBSITE when it came from the maintenance form of your website (otherwise entered here).
+  source        String?
+  /// The website's reference (EB-261127-XXXX): a request is never imported twice.
+  externalRef   String?
+  reporterName  String?
+  reporterEmail String?
+  reporterPhone String?
+  accessTimes   String?
+  permissionToEnter Boolean?
+  files         WorkOrderFile[]
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
   @@unique([userId, number])
+  @@unique([userId, externalRef])
   @@index([userId, status])
 }
 
@@ -941,4 +978,16 @@ model Task {
   createdAt  DateTime  @default(now())
 
   @@index([userId, done])
+}
+
+/// A photo or file attached to a work order (e.g. sent with a website request). Encrypted.
+model WorkOrderFile {
+  id          String    @id @default(cuid())
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  data        Bytes
+  createdAt   DateTime  @default(now())
 }

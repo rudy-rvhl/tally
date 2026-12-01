@@ -764,7 +764,7 @@ await page.waitForSelector("[data-testid=vacancy] >> text=Empty since Oct 1, 202
 const lostTxt = await page.locator("[data-testid=vacancy] tr[data-vacant='1']").filter({ hasText: "Unit 04" }).innerText();
 check(/\$\d[\d,]*\.\d\d/.test(lostTxt) && /\t\d{2,}\t/.test(lostTxt), `vacancy: days empty and rent lost so far (${lostTxt.replace(/\s+/g, " ")})`);
 const marie = page.locator("[data-testid=increases] tr").filter({ hasText: "Marie Tremblay" });
-check(/\$1,250\.00 → \$1,289\.00/.test(await marie.innerText()), "rent increase planner: TAL guideline applied to the lease");
+check(/\$1,250\.00 → \$1,288\.00/.test(await marie.innerText()), "rent increase planner: TAL guideline applied to the lease (rounded down)");
 check(/Jan 1, 2027 – Mar 31, 2027/.test(await marie.innerText()), "rent increase planner: notice window 3 to 6 months before the lease ends");
 await marie.locator("summary").click();
 await marie.locator("input[name=sentAt]").fill("2026-11-15");
@@ -894,6 +894,70 @@ await page.click("[data-testid=today-tasks] button[aria-label='Done: Call the in
 await page.waitForFunction(() => !document.querySelector("[data-testid=today-tasks]")?.textContent?.includes("Call the insurer"), null, { timeout: 15000 });
 await go(`${BASE}/ops/tasks?show=all`);
 check(await page.isVisible("li.line-through >> text=Call the insurer about the renewal"), "tasks: ticked off from Today, kept as done");
+
+// Website maintenance requests → work orders (the website's inbox, stood in for by a file in tests).
+const { writeFileSync } = await import("node:fs");
+const ref = `EB-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-TST1`;
+writeFileSync(path.join(here, ".website-inbox.json"), JSON.stringify([{
+  id: "1", date: new Date().toISOString(), subject: "[Maintenance – Emergency] 12 rue Principale – Unit 01 – Plumbing",
+  text: [`Reference: ${ref}`, "Urgency: Emergency", "Category: Plumbing", "Building: 12 rue Principale", "Unit: 01", "Tenant: Marie Tremblay", "Email: marie.tremblay@example.com",
+    "Phone: 514-555-0101", "Permission to enter: Yes — may enter if absent", "Access times: Weekdays after 5 pm", "Photos: 1 attached", "Language: Français",
+    "Description: Water is leaking under the kitchen sink. It started this morning."].join("\n"),
+  photos: [{ filename: "sink.png", contentType: "image/png", base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" }],
+}]));
+await go(`${BASE}/ops/work-orders`);
+await page.click("[data-testid=wo-website] button:has-text('Receive the website')");
+await page.waitForSelector("[data-testid=wo-from-website]", { timeout: 30000 });
+const web = await page.locator("[data-testid=wo-list] li").filter({ has: page.locator("[data-testid=wo-from-website]") }).first().innerText();
+check(new RegExp(ref).test(web) && /Plumbing: Water is leaking under the kitchen sink/.test(web) && /Marie Tremblay/.test(web) && /514-555-0101/.test(web) && /may enter if absent/.test(web) && /Weekdays after 5 pm/.test(web) && /Urgent/.test(web) && /12 rue Principale · Unit 01/.test(web),
+  `website request: a work order with building, unit, tenant, urgency, contact and access (${web.replace(/\s+/g, " ").slice(0, 400)})`);
+const photo = await page.request.get(BASE + (await page.locator("[data-testid=wo-from-website] a[href^='/api/work-orders/files/']").first().getAttribute("href")));
+check(photo.ok() && photo.headers()["content-type"] === "image/png", "website request: the photo is attached");
+await page.click("[data-testid=wo-website] button:has-text('Check the website now')");
+await page.waitForSelector("text=No new request from the website", { timeout: 30000 });
+check((await page.locator("[data-testid=wo-from-website]").count()) === 1, "website request: never imported twice");
+await shot("37-website-requests");
+
+// Rent increase notices: prepared by the agent, vetted, sent through Pronotif, answered.
+await go(`${BASE}/portfolio/notices`);
+check(await page.isVisible("aside >> a:has-text('Rent notices')"), "Rent notices is in the Portfolio menu");
+const jean = page.locator("[data-testid=notices-to-vet] li[data-notice='Jean Gagnon']");
+check(await jean.count() === 1 && /\$980\.00 → \$1,010\.00/.test(await jean.innerText()) && /Jan 1, 2027 and Mar 31, 2027/.test(await jean.innerText()), "notice agent: prepared at the TAL percentage (rounded down), with its window");
+check(/percentage each January/.test(await page.locator("[data-testid=notice-agent]").innerText()), "notice agent: warns that next year's TAL percentage comes in January");
+const pdf = await page.request.get(BASE + (await jean.locator("[data-testid=notice-pdf]").first().getAttribute("href")));
+const pdfBytes = await pdf.body();
+check(pdf.ok() && pdf.headers()["content-type"] === "application/pdf" && pdfBytes.subarray(0, 4).toString() === "%PDF" && pdfBytes.length > 3000, "notice agent: the notice PDF (TAL model) can be previewed");
+await jean.locator("input[type=checkbox]").check();
+await page.click("[data-testid=notices-to-vet] button:has-text('Approve selected')");
+await page.waitForSelector("text=/Add the landlord's address and phone/", { timeout: 15000 });
+check(true, "notice agent: can't approve before the landlord's address and phone are set");
+const landlord = page.locator("[data-testid=notice-landlord] form").filter({ hasText: "Exemple Immobilier Inc." });
+await landlord.locator("input[name=address]").fill("200 avenue des Exemples, Montréal (Québec) H0H 0H0");
+await landlord.locator("input[name=phone]").fill("514-555-0000");
+await landlord.locator("input[name=signatory]").fill("Rosa Martin");
+await landlord.locator("button:has-text('Save')").click();
+await page.waitForSelector("text=Saved for Exemple Immobilier Inc.", { timeout: 15000 });
+await go(`${BASE}/portfolio/notices`);
+await page.locator("[data-testid=notices-to-vet] li[data-notice='Jean Gagnon'] input[type=checkbox]").check();
+await page.click("[data-testid=notices-to-vet] button:has-text('Approve selected')");
+await page.waitForSelector("[data-testid=notices-ready] li[data-notice='Jean Gagnon']", { timeout: 15000 });
+const zipRes = await page.request.get(`${BASE}/api/rent-notices/pack`);
+const JSZip = createRequire(import.meta.url)("jszip");
+const zip = await JSZip.loadAsync(await zipRes.body());
+const csvText = await zip.file("destinataires.csv")?.async("string");
+check(zipRes.ok() && Object.keys(zip.files).some((f) => /Jean-Gagnon\.pdf$/.test(f)) && /Jean Gagnon/.test(csvText ?? "") && /1010\.00/.test(csvText ?? ""), "notice agent: approved notices download for Pronotif (PDFs + recipient list)");
+await page.fill("#proof", "PN-123456");
+await page.click("[data-testid=notices-ready] button:has-text('Record the selected as sent')");
+await page.waitForSelector("[data-testid=notices-sent] li[data-notice='Jean Gagnon']", { timeout: 15000 });
+check(/by Pronotif · PN-123456/.test(await page.locator("[data-testid=notices-sent] li[data-notice='Jean Gagnon']").innerText()), "notice agent: sent through Pronotif, with its proof number");
+const sentRow = page.locator("[data-testid=notices-sent] li[data-notice='Jean Gagnon']");
+await sentRow.locator("select[name=response]").selectOption("REFUSED");
+await sentRow.locator("button:has-text('Record')").click();
+await page.waitForSelector("[data-testid=notices-answered] li[data-notice='Jean Gagnon']", { timeout: 15000 });
+check(/Refused.*apply to the TAL by/.test(await page.locator("[data-testid=notices-answered] li[data-notice='Jean Gagnon']").innerText()), "notice agent: a refusal shows the deadline to apply to the TAL");
+await go(`${BASE}/ops/tasks`);
+check(await page.isVisible("text=/Jean Gagnon refused the increase: apply to the TAL/") && await page.isVisible("text=/Vet \\d+ rent increase notices? prepared for you/"), "tasks: vet the notices; apply to the TAL after a refusal");
+await shot("38-rent-notices");
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

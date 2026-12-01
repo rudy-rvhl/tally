@@ -104,3 +104,25 @@ combining, export, and the phone layout.
 - OCR on very poor scans (faxes, phone photos) will need manual corrections in the preview.
 - Shared rate-limit storage. The sign-in limiter is per server process.
 - Multi-user workspaces. Each login has its own books.
+
+## Website maintenance requests → work orders
+
+The Emerald website delivers each maintenance request to its Gmail inbox. LedgerIQ reads them from that inbox
+(nothing on the website changes) and files each one as a work order, with the tenant matched by unit, the
+category and urgency, the tenant's contact, access times, permission to enter and photos.
+
+1. Create a Gmail **app password** for the website's inbox (Google Account → Security → 2-Step Verification →
+   App passwords) and make sure IMAP is on (Gmail → Settings → Forwarding and POP/IMAP).
+2. In this folder: `npm run connect-website` (asks for the address and app password, checks them, saves them
+   in `.env` on this computer only). Restart LedgerIQ.
+3. Operations → Work orders → **Receive the website's requests in this account**. Checked every 5 minutes.
+
+Only `imap.gmail.com` is allowed through the local-only guard, and only once connected. Requests brought in get
+the Gmail label `LedgerIQ-imported`; nothing is deleted.
+
+## Rent increase notices
+
+Portfolio → Rent notices. The notice agent prepares each lease's notice 45 days before its window opens, on the
+TAL's model notice (TAL-806, with the TAL-810 reply form), at the TAL percentage entered on Financing (rounded
+down). You vet and approve; approved notices download as a ZIP (one PDF per tenant + `destinataires.csv`) to
+send through Pronotif or by registered mail; then you record when they went out and each tenant's answer.

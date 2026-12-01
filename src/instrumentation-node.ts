@@ -34,3 +34,27 @@ if (plaidConfigured() && !g.ledgeriqBankTimer) {
   setTimeout(run, 15_000); // let the app finish starting first
   g.ledgeriqBankTimer = setInterval(run, hours * 3600_000);
 }
+
+// Website maintenance requests: check the inbox every few minutes while the app is running.
+const gi = globalThis as unknown as { ledgeriqIntakeTimer?: ReturnType<typeof setInterval> };
+const { intakeConfigured } = await import("./lib/services/intake");
+if (intakeConfigured() && !gi.ledgeriqIntakeTimer) {
+  const minutes = Math.min(60, Math.max(1, Number(process.env.WEBSITE_INTAKE_MINUTES) || 5));
+  const pull = async () => {
+    try { const { pullWebsiteRequests } = await import("./lib/services/intake"); await pullWebsiteRequests(); }
+    catch (e) { console.warn("LedgerIQ: website requests not checked:", (e as Error).message.split("\n")[0]); }
+  };
+  setTimeout(pull, 20_000);
+  gi.ledgeriqIntakeTimer = setInterval(pull, minutes * 60_000);
+}
+
+// Rent increase notice agent: prepare the notices coming due (you vet and send them). At start, then twice a day.
+const gn = globalThis as unknown as { ledgeriqNoticeTimer?: ReturnType<typeof setInterval> };
+if (!gn.ledgeriqNoticeTimer) {
+  const prepare = async () => {
+    try { const { prepareRentNotices } = await import("./lib/services/noticeAgent"); await prepareRentNotices(); }
+    catch (e) { console.warn("LedgerIQ: rent notices not prepared:", (e as Error).message.split("\n")[0]); }
+  };
+  setTimeout(prepare, 30_000);
+  gn.ledgeriqNoticeTimer = setInterval(prepare, 12 * 3600_000);
+}

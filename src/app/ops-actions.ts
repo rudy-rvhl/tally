@@ -173,3 +173,28 @@ export async function enterBillAction(_: ActionState, f: FormData): Promise<Acti
   refresh();
   return ok(`Bill from ${inv.supplier} added.`);
 }
+
+// ---------- website maintenance requests
+export async function setWebsiteIntakeAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const on = str(f, "on") === "1";
+  await prisma.portfolioSettings.upsert({ where: { userId: u.id }, update: { websiteIntake: on }, create: { userId: u.id, websiteIntake: on } });
+  await audit(prisma, u.id, "PortfolioSettings", u.id, "website.intake", undefined, { on });
+  if (on) {
+    const { intakeConfigured, pullWebsiteRequests } = await import("@/lib/services/intake");
+    if (intakeConfigured()) await pullWebsiteRequests().catch(() => undefined);
+  }
+  refresh();
+  return ok(on ? "The website's maintenance requests now arrive here." : "Website requests turned off for this account.");
+}
+
+export async function checkWebsiteNowAction(_: ActionState, _f: FormData): Promise<ActionState> {
+  await requireUser();
+  const { intakeConfigured, pullWebsiteRequests } = await import("@/lib/services/intake");
+  if (!intakeConfigured()) return { error: "The website's inbox isn't connected yet: run npm run connect-website in the LedgerIQ folder, then restart." };
+  try {
+    const r = await pullWebsiteRequests();
+    refresh();
+    return ok(r.created ? `${r.created} new request${r.created === 1 ? "" : "s"} from the website.` : "No new request from the website.");
+  } catch (e) { refresh(); return { error: (e as Error).message }; }
+}

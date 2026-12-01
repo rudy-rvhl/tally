@@ -70,6 +70,7 @@ export default async function UnitsPage() {
         {vacant.some((u) => !u.since) && <p className="px-5 py-3 text-xs text-amber-700">Some empty units have no date: click “Empty” to say since when, so the rent lost can be counted.</p>}
       </Card>
 
+      <p className="mb-2 text-sm"><Link className="font-semibold text-brand-700 hover:underline" href="/portfolio/notices">Rent notices →</Link> <span className="text-slate-500">the agent prepares the notices on the TAL model for you to vet and send.</span></p>
       <Card padded={false} title="Rent increase planner" data-testid="increases"
         subtitle={`${settings.talGuidelineBps === null ? "Enter this year's TAL guideline on the Financing page to fill in the new rents. " : `New rent = current × ${(settings.talGuidelineBps / 100).toFixed(2)}% (TAL guideline), rounded to the dollar; change it per lease if you like. `}The notice must reach the tenant 3 to 6 months before a lease of 12 months or more ends (1 to 2 months for a shorter one). They have a month to answer; no answer means they accept.`}>
         <div className="overflow-x-auto">

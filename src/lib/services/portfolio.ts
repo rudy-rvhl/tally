@@ -16,7 +16,7 @@ const unitKey = (u: string | null) => (u ?? "").toLowerCase().replace(/^(unit|ap
 
 export async function getSettings(userId: string) {
   const s = await prisma.portfolioSettings.findUnique({ where: { userId } });
-  return { fiveYearRateBps: s?.fiveYearRateBps ?? null, talGuidelineBps: s?.talGuidelineBps ?? null, maxLtvBps: s?.maxLtvBps ?? 7500, minDcr: (s?.minDcrX100 ?? 110) / 100, qualifyingAmortYears: s?.qualifyingAmortYears ?? 25 };
+  return { fiveYearRateBps: s?.fiveYearRateBps ?? null, talGuidelineBps: s?.talGuidelineBps ?? null, talGuidelineYear: s?.talGuidelineYear ?? null, maxLtvBps: s?.maxLtvBps ?? 7500, minDcr: (s?.minDcrX100 ?? 110) / 100, qualifyingAmortYears: s?.qualifyingAmortYears ?? 25 };
 }
 export type PortfolioSettingsView = Awaited<ReturnType<typeof getSettings>>;
 
@@ -253,6 +253,14 @@ export async function loadCalendar(user: Pick<User, "id" | "baseCurrency">, mont
   ]);
   for (const w of work) items.push({ date: iso(w.scheduledFor!), kind: "WORK_ORDER", title: `WO-${w.number} ${w.title}${w.contact ? ` (${w.contact.name})` : ""}`, building: w.buildingId ? name.get(w.buildingId) ?? null : null, amountCents: w.estimateCents, href: `/ops/work-orders#wo-${w.number}`, overdue: w.scheduledFor! < now });
   for (const b of bills.unpaid) items.push({ date: b.due, kind: "BILL", title: `Pay ${b.supplier}${b.invoiceNo ? ` no. ${b.invoiceNo}` : ""}`, building: b.building, amountCents: b.totalCents, href: "/ops/bills", overdue: b.bucket === "OVERDUE" });
+  // Rent notices: the tenant's answer, and the deadline to apply to the TAL after a refusal.
+  const notices = await prisma.rentIncrease.findMany({ where: { userId: user.id, OR: [{ status: "SENT" }, { status: "ANSWERED", response: "REFUSED" }], tenant: { buildingId: { in: [...name.keys()] } } }, include: { tenant: { select: { name: true, unit: true, buildingId: true } } } });
+  const { answerBy, talApplicationBy } = await import("../engine/notice");
+  for (const n of notices) {
+    const b = n.tenant.buildingId ? name.get(n.tenant.buildingId) ?? null : null;
+    if (n.status === "SENT" && n.noticeSentAt) items.push({ date: answerBy(n.noticeSentAt), kind: "RENT_NOTICE", title: `${n.tenant.name} (${n.tenant.unit ?? ""}): answer to the rent increase due (no answer = accepted)`, building: b, amountCents: n.proposedRentCents - n.currentRentCents, href: "/portfolio/notices" });
+    if (n.response === "REFUSED" && n.responseAt) { const by = talApplicationBy(n.responseAt); items.push({ date: by, kind: "TAL_HEARING", title: `${n.tenant.name} refused the increase: apply to the TAL by today`, building: b, amountCents: null, href: "/portfolio/notices", overdue: by < iso(now) }); }
+  }
   for (const c of capex) items.push({ date: iso(c.plannedFor!), kind: "CAPEX", title: `Planned work: ${c.title}`, building: name.get(c.buildingId) ?? null, amountCents: c.estimateCents, href: "/portfolio/capex", overdue: c.plannedFor! < now });
   const keep = items.filter((i) => i.overdue || within(new Date(`${i.date}T00:00:00Z`)));
   return keep.sort((a, b) => Number(!!b.overdue && a.date >= iso(now)) - Number(!!a.overdue && b.date >= iso(now)) || a.date.localeCompare(b.date));

@@ -6,3 +6,4 @@ node_modules
 next-env.d.ts
 coverage
 e2e/screens
+e2e/.website-inbox.json

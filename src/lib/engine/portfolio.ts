@@ -128,8 +128,8 @@ export function nextLeaseEnd(leaseEnd: Date | null, today: Date): Date | null {
   while (e.getTime() + 0 < today.getTime() - 90 * DAY) e = new Date(Date.UTC(e.getUTCFullYear() + 1, e.getUTCMonth(), e.getUTCDate()));
   return e;
 }
-/** New rent with the guideline applied, rounded to the dollar. */
-export const increasedRent = (rentCents: number, pctBps: number) => Math.round((rentCents * (1 + pctBps / 10000)) / 100) * 100;
+/** New rent with the TAL percentage applied, rounded down to the dollar (never above the percentage). */
+export const increasedRent = (rentCents: number, pctBps: number) => Math.floor((rentCents * (10000 + pctBps)) / 10000 / 100) * 100;
 
 // ---------- vacancy
 /** Days a unit has been empty and the rent lost so far (monthly rent × 12 / 365 per day). */

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { LayoutDashboard, ShoppingBag, Landmark, CheckCircle2, BarChart3, Upload, Calculator, Settings, FileText, Home, LineChart, CalendarCheck, FileCheck2, Building2, DoorOpen, Gavel, Hammer, CalendarDays, Sun, Wrench, Receipt, Contact, ListTodo, Briefcase } from "lucide-react";
+import { LayoutDashboard, ShoppingBag, Landmark, CheckCircle2, BarChart3, Upload, Calculator, Settings, FileText, Home, LineChart, CalendarCheck, FileCheck2, Building2, DoorOpen, Gavel, Hammer, CalendarDays, Sun, Wrench, Receipt, Contact, ListTodo, Briefcase, FileSignature } from "lucide-react";
 
 export const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard, desc: "Your finances at a glance" },
@@ -34,6 +34,7 @@ const opsActive = (path: string, href: string) => (href === "/ops" ? path === "/
 export const PORTFOLIO_PAGES = [
   { href: "/portfolio", label: "Financing", icon: Building2 },
   { href: "/portfolio/units", label: "Units & rent", icon: DoorOpen },
+  { href: "/portfolio/notices", label: "Rent notices", icon: FileSignature },
   { href: "/portfolio/tal", label: "Arrears & TAL", icon: Gavel },
   { href: "/portfolio/capex", label: "Capex & rebates", icon: Hammer },
   { href: "/portfolio/calendar", label: "Calendar", icon: CalendarDays },

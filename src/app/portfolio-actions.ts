@@ -26,9 +26,11 @@ export async function savePortfolioSettingsAction(_: ActionState, f: FormData): 
   if (Number.isNaN(rate) || Number.isNaN(tal) || Number.isNaN(ltv)) return { error: "Enter rates as percentages, e.g. 4.89." };
   if (!(minDcr >= 1 && minDcr <= 2)) return { error: "Minimum debt coverage is usually between 1.10 and 1.30." };
   if (!(amort >= 5 && amort <= 50)) return { error: "Qualifying amortization is in years, e.g. 25." };
-  const data = { fiveYearRateBps: rate, talGuidelineBps: tal, maxLtvBps: ltv ?? 7500, minDcrX100: Math.round(minDcr * 100), qualifyingAmortYears: Math.round(amort) };
+  const data = { fiveYearRateBps: rate, talGuidelineBps: tal, talGuidelineYear: tal !== null ? new Date().getUTCFullYear() : null, maxLtvBps: ltv ?? 7500, minDcrX100: Math.round(minDcr * 100), qualifyingAmortYears: Math.round(amort) };
   await prisma.portfolioSettings.upsert({ where: { userId: u.id }, update: data, create: { userId: u.id, ...data } });
   await audit(prisma, u.id, "PortfolioSettings", u.id, "portfolio.settings", undefined, data);
+  // New TAL percentage: the notice agent prepares (or updates) the notices coming due.
+  if (tal !== null) { const { prepareRentNotices } = await import("@/lib/services/noticeAgent"); await prepareRentNotices(u.id).catch(() => undefined); }
   refresh();
   return ok("Saved. Every building is recalculated with these numbers.");
 }
@@ -106,7 +108,8 @@ export async function saveRentIncreaseAction(_: ActionState, f: FormData): Promi
   if (!t || !leaseEnd) return { error: "Tenant or lease end not found." };
   if (proposed === null || proposed <= 0) return { error: "Enter the new rent." };
   const response = ["PENDING", "ACCEPTED", "REFUSED"].includes(str(f, "response")) ? str(f, "response") : "PENDING";
-  const data = { currentRentCents: t.rentCents, proposedRentCents: proposed, noticeSentAt: date(f, "sentAt"), response, notes: str(f, "notes") || null };
+  const sentAt = date(f, "sentAt");
+  const data = { currentRentCents: t.rentCents, proposedRentCents: proposed, noticeSentAt: sentAt, response, notes: str(f, "notes") || null, status: response !== "PENDING" ? "ANSWERED" : sentAt ? "SENT" : "DRAFT" };
   await prisma.rentIncrease.upsert({ where: { tenantId_leaseEnd: { tenantId: t.id, leaseEnd } }, update: data, create: { userId: u.id, tenantId: t.id, leaseEnd, ...data } });
   await audit(prisma, u.id, "Tenant", t.id, "rent_increase.save", undefined, { leaseEnd: str(f, "leaseEnd"), ...data });
   refresh();
@@ -264,4 +267,99 @@ export async function readMortgagesNowAction(_: ActionState, _f: FormData): Prom
   const r = await readMortgagesFromStoredStatements(u.id);
   refresh();
   return ok(r.created || r.updated ? `${r.created} mortgage${r.created === 1 ? "" : "s"} found, ${r.updated} updated, from ${r.statements} statement${r.statements === 1 ? "" : "s"}.` : "No new mortgage information in your imported statements. Statements you import from now on are read automatically.");
+}
+
+// ---------- rent increase notices (the notice agent)
+const noticeIds = (f: FormData) => f.getAll("id").map(String).filter(Boolean);
+async function ownNotices(userId: string, ids: string[]) {
+  return prisma.rentIncrease.findMany({ where: { id: { in: ids }, userId }, include: { tenant: { select: { id: true, name: true, rentCents: true, building: { select: { company: { select: { address: true, phone: true, name: true } } } } } } } });
+}
+const noticesPath = () => revalidatePath("/portfolio", "layout");
+
+export async function prepareNoticesNowAction(_: ActionState, _f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const s = await prisma.portfolioSettings.findUnique({ where: { userId: u.id }, select: { talGuidelineBps: true } });
+  if (s?.talGuidelineBps == null) return { error: "Enter this year's TAL percentage on Portfolio → Financing first." };
+  const { prepareRentNotices } = await import("@/lib/services/noticeAgent");
+  const r = await prepareRentNotices(u.id);
+  noticesPath();
+  return ok(r.prepared || r.refreshed ? `${r.prepared} notice${r.prepared === 1 ? "" : "s"} prepared${r.refreshed ? `, ${r.refreshed} updated to the new percentage` : ""}.` : "Nothing new to prepare: every lease coming due already has its notice.");
+}
+
+/** Vetted: approve one or several notices (they must have the landlord's address and phone). */
+export async function approveNoticesAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const list = await ownNotices(u.id, noticeIds(f));
+  const missing = list.filter((r) => !r.tenant.building?.company.address || !r.tenant.building?.company.phone);
+  if (missing.length) return { error: `Add the landlord's address and phone for ${[...new Set(missing.map((r) => r.tenant.building?.company.name))].join(", ")} (top of this page) before approving: they're printed on the notice.` };
+  const ids = list.filter((r) => r.status === "DRAFT").map((r) => r.id);
+  await prisma.rentIncrease.updateMany({ where: { id: { in: ids } }, data: { status: "APPROVED", approvedAt: new Date() } });
+  for (const id of ids) await audit(prisma, u.id, "RentIncrease", id, "notice.approved", undefined, undefined);
+  noticesPath();
+  return ok(`${ids.length} notice${ids.length === 1 ? "" : "s"} approved, ready to send.`);
+}
+
+/** Change the new rent (or other conditions) of a notice; an approved one goes back to "to vet". */
+export async function updateNoticeAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const [r] = await ownNotices(u.id, [str(f, "id")]);
+  if (!r) return { error: "Notice not found." };
+  if (r.status !== "DRAFT" && r.status !== "APPROVED") return { error: "This notice has already been sent." };
+  const proposed = money(f, "proposed");
+  if (proposed === null || proposed <= 0) return { error: "Enter the new rent." };
+  await prisma.rentIncrease.update({ where: { id: r.id }, data: { proposedRentCents: proposed, otherChanges: str(f, "otherChanges") || null, edited: true, status: "DRAFT", approvedAt: null } });
+  await audit(prisma, u.id, "RentIncrease", r.id, "notice.edited", { proposed: r.proposedRentCents }, { proposed });
+  noticesPath();
+  return ok("Saved. Approve it again when you're happy with it.");
+}
+
+export async function markNoticesSentAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const sentAt = date(f, "sentAt");
+  if (!sentAt) return { error: "Enter the date the notices went out." };
+  const list = (await ownNotices(u.id, noticeIds(f))).filter((r) => r.status === "APPROVED");
+  if (!list.length) return { error: "Choose approved notices." };
+  await prisma.rentIncrease.updateMany({ where: { id: { in: list.map((r) => r.id) } }, data: { status: "SENT", noticeSentAt: sentAt, sentVia: str(f, "via") || "Pronotif", proofRef: str(f, "proof") || null, response: "PENDING" } });
+  for (const r of list) await audit(prisma, u.id, "RentIncrease", r.id, "notice.sent", undefined, { sentAt: str(f, "sentAt"), via: str(f, "via"), proof: str(f, "proof") });
+  noticesPath();
+  return ok(`${list.length} notice${list.length === 1 ? "" : "s"} recorded as sent. Tenants have one month to answer.`);
+}
+
+export async function recordNoticeAnswerAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const [r] = await ownNotices(u.id, [str(f, "id")]);
+  if (!r) return { error: "Notice not found." };
+  const response = ["ACCEPTED", "REFUSED", "LEAVING"].includes(str(f, "response")) ? str(f, "response") : null;
+  const on = date(f, "responseAt") ?? new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+  if (!response) return { error: "Choose the tenant's answer." };
+  await prisma.rentIncrease.update({ where: { id: r.id }, data: { response, responseAt: on, status: "ANSWERED" } });
+  const fmt = (c: number) => (c / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" });
+  const { talApplicationBy } = await import("@/lib/engine/notice");
+  if (response === "ACCEPTED" && r.renewalStart)
+    await prisma.task.create({ data: { userId: u.id, title: `${r.tenant.name}: change the rent to ${fmt(r.proposedRentCents)} on their page (from ${r.renewalStart.toISOString().slice(0, 10)})`, dueDate: r.renewalStart } });
+  if (response === "REFUSED")
+    await prisma.task.create({ data: { userId: u.id, title: `${r.tenant.name} refused the increase: apply to the TAL (Demande de modification du bail) by ${talApplicationBy(on)}, or the lease renews at the same rent`, dueDate: new Date(`${talApplicationBy(on)}T00:00:00Z`) } });
+  if (response === "LEAVING")
+    await prisma.task.create({ data: { userId: u.id, title: `${r.tenant.name} is leaving at the end of the lease (${r.leaseEnd.toISOString().slice(0, 10)}): list the unit`, dueDate: new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) } });
+  await audit(prisma, u.id, "RentIncrease", r.id, "notice.answer", undefined, { response, on: on.toISOString().slice(0, 10) });
+  noticesPath();
+  return ok(response === "ACCEPTED" ? "Accepted. A task reminds you to change the rent on the renewal date." : response === "REFUSED" ? "Refused. A task reminds you of the deadline to apply to the TAL." : "Leaving. A task reminds you to list the unit.");
+}
+
+export async function withdrawNoticeAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  await prisma.rentIncrease.updateMany({ where: { id: str(f, "id"), userId: u.id, status: { in: ["DRAFT", "APPROVED"] } }, data: { status: "WITHDRAWN" } });
+  noticesPath();
+  return ok("Withdrawn: no notice for this lease.");
+}
+
+/** The landlord printed on the notices (per company). */
+export async function saveLandlordAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  const co = await prisma.company.findFirst({ where: { id: str(f, "companyId"), userId: u.id } });
+  if (!co) return { error: "Company not found." };
+  if (!str(f, "address") || !str(f, "phone")) return { error: "The notice must show the landlord's address and phone number." };
+  await prisma.company.update({ where: { id: co.id }, data: { address: str(f, "address"), phone: str(f, "phone"), signatory: str(f, "signatory") || null } });
+  noticesPath();
+  return ok(`Saved for ${co.name}.`);
 }

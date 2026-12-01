@@ -5,8 +5,10 @@ import { goTo } from "./navigate";
 import type { ActionState } from "@/app/actions";
 
 /** Wraps a server action; shows plain-language success or error messages inline and keeps input on errors. */
-export function ActionForm({ action, children, className, resetOnSuccess = false, encType }: {
+export function ActionForm({ action, children, className, resetOnSuccess = false, encType, id }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>; children: React.ReactNode; className?: string; resetOnSuccess?: boolean; encType?: string;
+  /** Lets inputs elsewhere on the page join this form (form="id"), e.g. checkboxes in a table. */
+  id?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, {});
   const ref = useRef<HTMLFormElement>(null);
@@ -16,7 +18,7 @@ export function ActionForm({ action, children, className, resetOnSuccess = false
     else if (state.ok && resetOnSuccess) ref.current?.reset();
   }, [state, resetOnSuccess, router]);
   return (
-    <form ref={ref} className={className} encType={encType} aria-busy={pending}
+    <form ref={ref} id={id} className={className} encType={encType} aria-busy={pending}
       // Submit manually: React's built-in form actions clear every field when the action finishes,
       // even when it returns an error, which would throw away what the user typed.
       onSubmit={(e) => {

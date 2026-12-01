@@ -20,7 +20,7 @@ export async function listWorkOrders(user: Pick<User, "id" | "baseCurrency">, f:
   const ids = buildings.map((b) => b.id);
   const rows = await prisma.workOrder.findMany({
     where: { userId: user.id, OR: [{ buildingId: { in: f.building ? [f.building] : ids } }, ...(f.building ? [] : [{ buildingId: null }])], ...(f.show === "all" ? {} : { status: { notIn: ["DONE", "CANCELLED"] } }) },
-    include: { building: { select: { name: true } }, contact: { select: { id: true, name: true, phone: true } }, tenant: { select: { id: true, name: true, phone: true } }, invoice: { select: { id: true, supplier: true, invoiceNo: true, totalCents: true } } },
+    include: { building: { select: { name: true } }, contact: { select: { id: true, name: true, phone: true } }, tenant: { select: { id: true, name: true, phone: true } }, invoice: { select: { id: true, supplier: true, invoiceNo: true, totalCents: true } }, files: { select: { id: true, fileName: true, mimeType: true } } },
   });
   const now = at(todayIso());
   const out = sortWorkOrders(rows).map((w) => ({

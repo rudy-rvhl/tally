@@ -68,3 +68,22 @@ describe("vacancy and dates", () => {
     expect(nextYearly(d("2025-03-01"), d("2026-11-15")).toISOString().slice(0, 10)).toBe("2027-03-01");
   });
 });
+
+import { answerBy, coTenants, noticeFileName, renewalPeriod, talApplicationBy } from "@/lib/engine/notice";
+describe("rent increase notices", () => {
+  it("one notice per co-tenant", () => {
+    expect(coTenants("Paul Roy & Lucie Roy")).toEqual(["Paul Roy", "Lucie Roy"]);
+    expect(coTenants("Paul & Lucie Roy")).toEqual(["Paul Roy", "Lucie Roy"]);
+    expect(coTenants("Marie Tremblay")).toEqual(["Marie Tremblay"]);
+  });
+  it("renewal period and deadlines", () => {
+    expect(renewalPeriod(d("2026-07-01"), d("2027-06-30"))).toEqual({ start: "2027-07-01", end: "2028-06-30" });
+    expect(renewalPeriod(d("2026-07-01"), d("2026-12-31"))).toEqual({ start: "2027-01-01", end: "2027-06-30" });
+    expect(answerBy(d("2027-01-15"))).toBe("2027-02-15");
+    expect(talApplicationBy(d("2027-02-10"))).toBe("2027-03-10");
+  });
+  it("the increase never goes over the TAL percentage", () => {
+    expect(increasedRent(1_299_00, 310)).toBe(1_339_00); // 1,339.27 → 1,339
+    expect(noticeFileName("12 rue Principale", "Unit 03", "Lucie Roy")).toBe("Avis-augmentation_12-rue-Principale_Unit-03_Lucie-Roy.pdf");
+  });
+});
