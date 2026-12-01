@@ -958,6 +958,20 @@ check(/Refused.*apply to the TAL by/.test(await page.locator("[data-testid=notic
 await go(`${BASE}/ops/tasks`);
 check(await page.isVisible("text=/Jean Gagnon refused the increase: apply to the TAL/") && await page.isVisible("text=/Vet \\d+ rent increase notices? prepared for you/"), "tasks: vet the notices; apply to the TAL after a refusal");
 await shot("38-rent-notices");
+// The notice links to the tenant's profile: lease, what they owe, notices, TAL case, work orders.
+await go(`${BASE}/portfolio/notices`);
+await Promise.all([page.waitForURL(/\/reports\/rent-roll\/tenants\//), page.locator("[data-testid=notices-answered] li[data-notice='Jean Gagnon'] [data-testid=notice-tenant-link]").click()]);
+await page.waitForSelector("[data-testid=tenant-profile]");
+const prof = await page.locator("[data-testid=tenant-profile]").innerText();
+check(/Jean Gagnon/.test(await page.locator("h1").innerText()) && /Lease[\s\S]*2027/i.test(prof) && /\$980\.00/.test(prof) && /from your bank statements/.test(prof) && /open TAL case/.test(prof), `tenant profile: contact, lease, rent, what's owed and TAL cases at a glance (${prof.replace(/\s+/g, " ").slice(0, 200)})`);
+const tn = await page.locator("[data-testid=tenant-notices]").innerText();
+check(/Answered/.test(tn) && /\$980\.00 → \$1,010\.00/.test(tn) && /Pronotif · PN-123456/.test(tn) && /refused/.test(tn) && /apply to the TAL by/.test(tn) && (await page.locator("[data-testid=tenant-notices] a[href^='/api/rent-notices/']").count()) >= 1, "tenant profile: the rent notice, its sending, the answer and the TAL deadline, with the PDF");
+const tt = await page.locator("[data-testid=tenant-tal]").innerText();
+check(/File 123456/.test(tt) && /Hearing/.test(tt) && /NOT PAID/.test(tt), "tenant profile: the TAL case with its hearing and missed settlement");
+await shot("39-tenant-profile");
+await go(`${BASE}/reports/rent-roll`);
+await Promise.all([page.waitForURL(/\/tenants\//), page.locator("a:has-text('Marie Tremblay')").first().click()]);
+check(/Leaking tap in the kitchen|Plumbing: Water is leaking/.test(await page.locator("[data-testid=tenant-work]").innerText().catch(() => "")) && /website/.test(await page.locator("[data-testid=tenant-work]").innerText().catch(() => "")), "tenant profile: their work orders, including website requests");
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

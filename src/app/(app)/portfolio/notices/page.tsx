@@ -24,7 +24,8 @@ export default async function NoticesPage() {
   const stale = list.some((r) => r.staleGuideline);
   const noEmail = ready.filter((r) => !r.email);
   const Who = ({ r }: { r: (typeof list)[number] }) => (
-    <div><strong>{r.building}{r.unit ? ` · ${r.unit}` : ""}</strong><div className="text-xs text-slate-600">{r.names.join(" · ")}{r.email ? ` · ${r.email}` : ""}</div></div>
+    <div><Link className="font-semibold hover:text-brand-700 hover:underline" href={`/reports/rent-roll/tenants/${r.tenantId}`} data-testid="notice-tenant-link">{r.building}{r.unit ? ` · ${r.unit}` : ""}</Link>
+      <div className="text-xs text-slate-600"><Link className="hover:text-brand-700 hover:underline" href={`/reports/rent-roll/tenants/${r.tenantId}`}>{r.names.join(" · ")}</Link>{r.email ? ` · ${r.email}` : ""}</div></div>
   );
   const Pdfs = ({ r }: { r: (typeof list)[number] }) => (
     <span className="flex flex-wrap gap-2">{r.names.map((n, i) => <a key={n} className="inline-flex items-center gap-1 text-xs text-brand-700 hover:underline" href={`/api/rent-notices/${r.id}?n=${i}`} target="_blank" rel="noreferrer" data-testid="notice-pdf"><FileText className="h-3.5 w-3.5" />{r.names.length > 1 ? n : "Notice (PDF)"}</a>)}</span>

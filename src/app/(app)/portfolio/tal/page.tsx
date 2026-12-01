@@ -69,7 +69,7 @@ export default async function TalPage() {
             {d.files.map((f) => (
               <li key={f.id} className={clsx("px-5 py-3", f.overdue && "bg-red-50")} data-status={f.status} data-overdue={f.overdue ? "1" : "0"}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div><strong>{f.tenantName}</strong> <span className="text-slate-500">{f.building} {f.unit ?? ""}{f.fileNo ? ` · file ${f.fileNo}` : ""} · {REASONS[f.reason] ?? f.reason}</span></div>
+                  <div>{f.tenantId ? <Link className="font-semibold hover:text-brand-700 hover:underline" href={`/reports/rent-roll/tenants/${f.tenantId}`}>{f.tenantName}</Link> : <strong>{f.tenantName}</strong>} <span className="text-slate-500">{f.building} {f.unit ?? ""}{f.fileNo ? ` · file ${f.fileNo}` : ""} · {REASONS[f.reason] ?? f.reason}</span></div>
                   <span className={clsx("rounded-full px-2 py-0.5 text-xs font-semibold", f.status === "OPEN" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600")}>{f.status === "OPEN" ? "Open" : f.status === "SETTLED" ? "Settled" : "Closed"}</span>
                 </div>
                 <div className="mt-1 grid gap-1 text-slate-700 sm:grid-cols-4">
